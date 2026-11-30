@@ -540,7 +540,12 @@ const StudentPerformancePage = () => {
             dataIndex: ['performance', 'doneTask'],
             key: 'doneTask',
             align: 'center',
-            render: (done: number | null) => done !== null ? done : <Text type="secondary">N/A</Text>,
+            // Chưa nhập điểm = chưa nộp BTVN, mail gửi phụ huynh sẽ ghi 0
+            render: (done: number | null) => done !== null ? done : (
+                <Tooltip title="Chưa nhập điểm – email sẽ ghi 0">
+                    <Text type="secondary">0</Text>
+                </Tooltip>
+            ),
         },
         {
             title: 'Tổng số BTVN làm đúng',
@@ -548,7 +553,11 @@ const StudentPerformancePage = () => {
             key: 'totalScore',
             align: 'center',
             sorter: (a, b) => (a.performance?.totalScore ?? -1) - (b.performance?.totalScore ?? -1),
-            render: (score: number | null) => score !== null ? score : <Text type="secondary">N/A</Text>,
+            render: (score: number | null) => score !== null ? score : (
+                <Tooltip title="Chưa nhập điểm – email sẽ ghi 0">
+                    <Text type="secondary">0</Text>
+                </Tooltip>
+            ),
         },
         {
             title: 'Tên bài sai',
@@ -580,9 +589,11 @@ const StudentPerformancePage = () => {
             key: 'comment',
             width: 480,
             // Giữ xuống dòng của nhận xét (nhập từ Excel) và giới hạn bề rộng để chữ tự xuống dòng
-            render: (comment: string | null) => comment
+            render: (comment: string | null, record: StudentPerformance) => comment
                 ? <div style={{ whiteSpace: 'pre-line', minWidth: 320, maxWidth: 560 }}>{comment}</div>
-                : <Text type="secondary">-</Text>,
+                : (!record.performance || (!record.performance.doneTask && !record.performance.totalScore))
+                    ? <Text type="secondary">Con chưa nộp bài tập về nhà</Text>
+                    : <Text type="secondary">-</Text>,
         },
         {
             title: 'Bài chấm',
