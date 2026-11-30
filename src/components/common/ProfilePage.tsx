@@ -110,7 +110,11 @@ const ProfileContent = () => {
                     {emailField}
                     {nameField}
                     {phoneField}
-                    <Form.Item label="Khối quản lý" name="gradeLevel">
+                    <Form.Item
+                        label="Khối quản lý"
+                        name="gradeLevel"
+                        extra="Có thể phụ trách nhiều khối. Liên hệ admin nếu cần thay đổi."
+                    >
                         <Input disabled />
                     </Form.Item>
                 </>

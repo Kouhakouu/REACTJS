@@ -26,10 +26,25 @@ interface Manager {
     key: string;
     id: number;
     fullName: string;
+    // 1 quản lý có thể phụ trách nhiều khối, nhập dạng "6,7,8,9"
     gradeLevel: string;
+    gradeLevels: string[];
     phoneNumber: string;
     email: string;
 }
+
+// Backend trả về gradeLevels (mảng); vẫn chấp nhận gradeLevel (chuỗi) cho dữ liệu cũ
+const toGradeList = (m: { gradeLevels?: string[]; gradeLevel?: string }): string[] => {
+    const raw = Array.isArray(m.gradeLevels) && m.gradeLevels.length
+        ? m.gradeLevels
+        : String(m.gradeLevel ?? '').split(',');
+    const out: string[] = [];
+    raw.forEach(v => {
+        const s = String(v ?? '').trim();
+        if (s && !out.includes(s)) out.push(s);
+    });
+    return out;
+};
 
 const ManagerTable: React.FC = () => {
     const [managers, setManagers] = useState<Manager[]>([]);
@@ -46,14 +61,18 @@ const ManagerTable: React.FC = () => {
     const fetchManagers = async () => {
         try {
             const { data } = await http.get('/get-manager-info');
-            const arr: Manager[] = data.map((m: any) => ({
-                key: m.userId.toString(),
-                id: m.userId,
-                fullName: m.fullName,
-                gradeLevel: m.gradeLevel,
-                phoneNumber: m.phoneNumber,
-                email: m.email
-            }));
+            const arr: Manager[] = data.map((m: any) => {
+                const gradeLevels = toGradeList(m);
+                return {
+                    key: m.userId.toString(),
+                    id: m.userId,
+                    fullName: m.fullName,
+                    gradeLevels,
+                    gradeLevel: gradeLevels.join(','),
+                    phoneNumber: m.phoneNumber,
+                    email: m.email
+                };
+            });
             setManagers(arr);
         } catch {
             message.error('Không thể tải dữ liệu quản lý.');
@@ -76,7 +95,7 @@ const ManagerTable: React.FC = () => {
         setEditingManager(m);
         form.setFieldsValue({
             fullName: m.fullName,
-            gradeLevel: m.gradeLevel,
+            gradeLevel: m.gradeLevels.join(','),
             phoneNumber: m.phoneNumber,
             email: m.email,
             password: ''
@@ -93,9 +112,12 @@ const ManagerTable: React.FC = () => {
     const handleOk = async () => {
         try {
             const vals = await form.validateFields();
+            // Gửi cả mảng và chuỗi để backend nhận kiểu nào cũng được
+            const gradeLevels = toGradeList({ gradeLevel: vals.gradeLevel });
             const payload: any = {
                 fullName: vals.fullName,
-                gradeLevel: vals.gradeLevel,
+                gradeLevels,
+                gradeLevel: gradeLevels.join(','),
                 phoneNumber: vals.phoneNumber,
                 email: vals.email
             };
@@ -142,7 +164,13 @@ const ManagerTable: React.FC = () => {
     const columns: ColumnsType<Manager> = [
         { title: 'ID', dataIndex: 'id', key: 'id', width: 80 },
         { title: 'Tên Phụ trách khối', dataIndex: 'fullName', key: 'fullName', width: 200 },
-        { title: 'Khối', dataIndex: 'gradeLevel', key: 'gradeLevel', width: 120 },
+        {
+            title: 'Khối phụ trách',
+            dataIndex: 'gradeLevels',
+            key: 'gradeLevels',
+            width: 180,
+            render: (levels: string[]) => levels?.length ? levels.join(', ') : '-'
+        },
         { title: 'Điện thoại', dataIndex: 'phoneNumber', key: 'phoneNumber', width: 150 },
         { title: 'Email', dataIndex: 'email', key: 'email', width: 200 },
         {
@@ -211,9 +239,18 @@ const ManagerTable: React.FC = () => {
                             <Form.Item
                                 name="gradeLevel"
                                 label="Khối quản lý"
-                                rules={[{ required: true, message: 'Nhập khối quản lý' }]}
+                                extra='Nhiều khối thì cách nhau dấu phẩy, ví dụ: 6,7,8,9'
+                                rules={[
+                                    { required: true, message: 'Nhập khối quản lý' },
+                                    {
+                                        validator: (_, value) =>
+                                            toGradeList({ gradeLevel: value }).length > 0
+                                                ? Promise.resolve()
+                                                : Promise.reject(new Error('Nhập ít nhất 1 khối'))
+                                    }
+                                ]}
                             >
-                                <Input />
+                                <Input placeholder="6,7,8,9" />
                             </Form.Item>
                         </Col>
                     </Row>

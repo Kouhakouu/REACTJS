@@ -8,7 +8,8 @@ interface User {
     email: string;
     role: string;
     fullName: string;
-    gradeLevel?: string;
+    gradeLevel?: string;    // chuỗi "6,7,8,9" – các khối quản lý phụ trách
+    gradeLevels?: string[]; // cũng dữ liệu đó dưới dạng mảng
     status?: number; // chỉ áp dụng cho trợ giảng: 0 = chưa kích hoạt, 1 = đã kích hoạt
 }
 
