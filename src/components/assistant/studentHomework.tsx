@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState, useContext } from 'react';
-import { Button, Card, Typography, message, Table, Tabs, Collapse, Input, Space, Row, Col, AutoComplete, Tooltip, Popconfirm, Select, Upload } from 'antd';
+import type { CSSProperties } from 'react';
+import { Button, Card, Typography, message, Table, Tabs, Collapse, Input, Space, Row, Col, AutoComplete, Tooltip, Popconfirm, Select, Upload, Modal } from 'antd';
 import { CloseOutlined, RobotOutlined, ThunderboltOutlined, SaveOutlined, UploadOutlined, DeleteOutlined, FilePdfOutlined, CloudUploadOutlined } from '@ant-design/icons';
 import { AuthContext } from '@/library/authContext';
 import * as XLSX from 'xlsx';
@@ -11,6 +12,23 @@ import { uploadGradedFile, MAX_GRADED_FILE_SIZE } from '@/utils/gradedFileUpload
 import BulkResultImport from './bulkResultImport';
 
 const { Title, Text } = Typography;
+
+// Ô nhận xét trong bảng chỉ hiện tối đa 2 dòng để chiều cao mỗi dòng luôn nhỏ;
+// bấm vào ô sẽ mở khung soạn thảo toàn văn.
+const COMMENT_CELL_STYLE: CSSProperties = {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    whiteSpace: 'pre-line',
+    lineHeight: '20px',
+    height: 40,
+    wordBreak: 'break-word',
+    padding: '2px 8px',
+    border: '1px solid #d9d9d9',
+    borderRadius: 6,
+    cursor: 'pointer'
+};
 
 // Các kiểu dữ liệu
 interface AssistantClass {
@@ -81,6 +99,10 @@ const StudentHomework = () => {
     // State cho AI nhận xét
     const [aiLoadingIds, setAiLoadingIds] = useState<Set<number>>(new Set());
     const [aiBulkLoading, setAiBulkLoading] = useState<boolean>(false);
+
+    // Nhận xét đang mở toàn văn (bấm vào ô Nhận xét trong bảng)
+    const [commentEditor, setCommentEditor] = useState<{ student: StudentPerformance; value: string } | null>(null);
+    const [savingComment, setSavingComment] = useState(false);
 
     // State chỉnh sửa trực tiếp các cột Trình bày, Kĩ năng và Nhận xét
     const [performanceDrafts, setPerformanceDrafts] = useState<Record<number, EditablePerformanceFields>>({});
@@ -214,7 +236,10 @@ const StudentHomework = () => {
             });
             if (!res.ok) throw new Error('Error fetching lessons');
             const data: Lesson[] = await res.json();
-            setLessons(data);
+            // Buổi học mới nhất lên đầu, cũ nhất xuống cuối
+            setLessons([...data].sort(
+                (a, b) => new Date(b.lessonDate).getTime() - new Date(a.lessonDate).getTime() || b.id - a.id
+            ));
         } catch (error) {
             console.error(error);
             message.error('Không thể lấy danh sách buổi học');
@@ -541,7 +566,11 @@ const StudentHomework = () => {
     };
 
     // Lưu riêng các trường được chỉnh sửa trực tiếp trong bảng kết quả
-    const handleSaveEditablePerformance = async (student: StudentPerformance) => {
+    // overrideDraft: dùng khi lưu ngay từ cửa sổ nhận xét (state drafts cập nhật bất đồng bộ)
+    const handleSaveEditablePerformance = async (
+        student: StudentPerformance,
+        overrideDraft?: { presentation: string; skills: string; comment: string }
+    ) => {
         if (!selectedClass || !selectedLesson) {
             message.error('Chưa chọn lớp hoặc buổi học.');
             return;
@@ -552,7 +581,7 @@ const StudentHomework = () => {
             return;
         }
 
-        const draft = performanceDrafts[student.id] || {
+        const draft = overrideDraft || performanceDrafts[student.id] || {
             presentation: student.performance.presentation || '',
             skills: student.performance.skills || '',
             comment: student.performance.comment || ''
@@ -816,16 +845,37 @@ const StudentHomework = () => {
             title: 'Nhận xét',
             dataIndex: ['performance', 'comment'],
             key: 'comment',
-            width: 360,
-            render: (_value: string, record: StudentPerformance) => (
-                <Input.TextArea
-                    autoSize={{ minRows: 2, maxRows: 6 }}
-                    placeholder={record.performance ? 'Nhập nhận xét' : 'Hãy Submit kết quả trước'}
-                    value={performanceDrafts[record.id]?.comment || ''}
-                    disabled={!record.performance || !!selectedLesson?.isLocked}
-                    onChange={(event) => updatePerformanceDraft(record.id, 'comment', event.target.value)}
-                />
-            )
+            width: 320,
+            // Chỉ hiện 2 dòng cho gọn bảng; bấm vào ô để xem / sửa toàn bộ nhận xét
+            render: (_value: string, record: StudentPerformance) => {
+                const text = performanceDrafts[record.id]?.comment || '';
+                const locked = !!selectedLesson?.isLocked;
+                const disabled = !record.performance;
+                const placeholder = disabled ? 'Hãy Submit kết quả trước' : (locked ? 'Chưa có nhận xét' : 'Nhấn để nhập nhận xét');
+
+                if (disabled) {
+                    return <div style={{ ...COMMENT_CELL_STYLE, cursor: 'not-allowed', color: '#bfbfbf' }}>{placeholder}</div>;
+                }
+
+                return (
+                    <Tooltip title={locked ? 'Buổi học đã chốt – bấm để xem toàn bộ' : 'Bấm để xem / sửa toàn bộ nhận xét'}>
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            style={{ ...COMMENT_CELL_STYLE, color: text ? undefined : '#bfbfbf' }}
+                            onClick={() => setCommentEditor({ student: record, value: text })}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setCommentEditor({ student: record, value: text });
+                                }
+                            }}
+                        >
+                            {text || placeholder}
+                        </div>
+                    </Tooltip>
+                );
+            }
         },
         {
             title: 'Lưu',
@@ -1093,7 +1143,7 @@ const StudentHomework = () => {
                                                 </Row>
 
                                                 <Title level={3} style={{ marginLeft: '10px', marginTop: '20px' }}>Bảng Kết Quả</Title>
-                                                <Table dataSource={lessonPerformance} columns={columns} rowKey="id" scroll={{ x: 'max-content' }} />
+                                                <Table dataSource={lessonPerformance} columns={columns} rowKey="id" size="small" scroll={{ x: 'max-content' }} />
                                             </>
                                         ) : (
                                             <Text>Chọn buổi học để xem chi tiết.</Text>
@@ -1126,6 +1176,53 @@ const StudentHomework = () => {
                     onImported={fetchStudentPerformance}
                 />
             )}
+
+            {/* Xem / sửa toàn bộ nhận xét khi bấm vào ô trong bảng */}
+            <Modal
+                open={!!commentEditor}
+                title={commentEditor ? `Nhận xét – ${commentEditor.student.fullName}` : ''}
+                width={720}
+                onCancel={() => setCommentEditor(null)}
+                maskClosable={!savingComment}
+                footer={selectedLesson?.isLocked
+                    ? <Button onClick={() => setCommentEditor(null)}>Đóng</Button>
+                    : [
+                        <Button key="cancel" disabled={savingComment} onClick={() => setCommentEditor(null)}>Huỷ</Button>,
+                        <Button
+                            key="save"
+                            type="primary"
+                            icon={<SaveOutlined />}
+                            loading={savingComment}
+                            onClick={async () => {
+                                if (!commentEditor) return;
+                                const { student, value } = commentEditor;
+                                const draft = performanceDrafts[student.id] || {
+                                    presentation: student.performance?.presentation || '',
+                                    skills: student.performance?.skills || '',
+                                    comment: student.performance?.comment || ''
+                                };
+                                setSavingComment(true);
+                                try {
+                                    updatePerformanceDraft(student.id, 'comment', value);
+                                    await handleSaveEditablePerformance(student, { ...draft, comment: value });
+                                    setCommentEditor(null);
+                                } finally {
+                                    setSavingComment(false);
+                                }
+                            }}
+                        >
+                            Lưu nhận xét
+                        </Button>
+                    ]}
+            >
+                <Input.TextArea
+                    autoSize={{ minRows: 8, maxRows: 20 }}
+                    placeholder="Nhập nhận xét cho học sinh"
+                    value={commentEditor?.value || ''}
+                    readOnly={!!selectedLesson?.isLocked}
+                    onChange={(e) => setCommentEditor(prev => prev ? { ...prev, value: e.target.value } : prev)}
+                />
+            </Modal>
         </div>
     );
 };

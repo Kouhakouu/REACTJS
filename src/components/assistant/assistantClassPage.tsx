@@ -67,8 +67,10 @@ const AssistantClassPage = ({ params }: { params: { id: string } }) => {
                     return;
                 }
                 const lessonsArray = Array.isArray(data) ? data : data.lessons || [];
-                // Sắp xếp các bài giảng theo thời gian 
-                lessonsArray.sort((a: Lesson, b: Lesson) => new Date(a.lessonDate).getTime() - new Date(b.lessonDate).getTime());
+                // Buổi học mới nhất lên đầu, cũ nhất xuống cuối
+                lessonsArray.sort((a: Lesson, b: Lesson) =>
+                    new Date(b.lessonDate).getTime() - new Date(a.lessonDate).getTime() || b.id - a.id
+                );
                 setLessons(lessonsArray);
             } catch (error) {
                 message.error("Không thể tải danh sách buổi học!");

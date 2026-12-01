@@ -61,9 +61,9 @@ const ManagerManagingLessonPage = () => {
             const data = await response.json();
             if (Array.isArray(data)) {
                 const lessonsData: Lesson[] = data;
-                // Sắp xếp các bài học theo thời gian (từ cũ đến mới)
+                // Buổi học mới nhất lên đầu, cũ nhất xuống cuối
                 lessonsData.sort((a: Lesson, b: Lesson) =>
-                    new Date(a.lessonDate).getTime() - new Date(b.lessonDate).getTime()
+                    new Date(b.lessonDate).getTime() - new Date(a.lessonDate).getTime() || b.id - a.id
                 );
                 setLessons(lessonsData);
             } else {

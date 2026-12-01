@@ -3,12 +3,25 @@
 import React, { useEffect, useState, useContext } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AuthContext } from '@/library/authContext';
-import { Table, Spin, Typography, Switch, message, Descriptions, Button, Popconfirm, Tooltip, Input, InputNumber, Space, Grid, Alert, Tag } from 'antd';
+import { Table, Spin, Typography, Switch, message, Descriptions, Button, Popconfirm, Tooltip, Input, InputNumber, Space, Grid, Alert, Tag, Modal, Radio, Empty } from 'antd';
 import { LockOutlined, UnlockOutlined, MailOutlined, EditOutlined, SaveOutlined, FilePdfOutlined, RedoOutlined, SendOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { formatDate } from '@/utils/formatDate';
 
 const { Title, Text } = Typography;
+
+// Ô nội dung dài (nhận xét, tên bài sai/thiếu) chỉ hiện tối đa 2 dòng
+// để chiều cao mỗi dòng bảng luôn nhỏ; bấm vào ô để xem toàn bộ.
+const CLAMP_2_LINES: React.CSSProperties = {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    whiteSpace: 'pre-line',
+    lineHeight: '20px',
+    maxHeight: 40,
+    wordBreak: 'break-word'
+};
 
 interface PerformanceDetails {
     doneTask: number | null;
@@ -71,6 +84,24 @@ interface MailReport {
 
 type MailStatus = { status: 'sent' | 'failed' | 'skipped'; reason?: string; error?: string };
 
+// Template mail theo công ty (CMATH, GOMATH, EDUHUB...) do admin tạo
+interface MailTemplateOption {
+    id: number;
+    companyName: string;
+    subject: string;
+    logoUrl: string | null;
+}
+
+// Hộp thoại "Bạn muốn gửi mail theo template công ty nào?": mở trước mỗi lần gửi
+interface TemplatePickerState {
+    title: string;
+    description: React.ReactNode;
+    okText: string;
+    onPick: (template: MailTemplateOption) => void;
+}
+
+const LAST_TEMPLATE_KEY = 'manager:lastMailTemplateId';
+
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 
@@ -97,11 +128,60 @@ const StudentPerformancePage = () => {
     const [mailStatus, setMailStatus] = useState<Record<number, MailStatus>>({});
     const [sendingStudentId, setSendingStudentId] = useState<number | null>(null);
     const [resendingAll, setResendingAll] = useState(false);
+    // Nhận xét đang xem toàn văn (bấm vào ô Nhận xét trong bảng)
+    const [commentView, setCommentView] = useState<{ fullName: string; comment: string } | null>(null);
     const [isEditingInfo, setIsEditingInfo] = useState(false);
     const [savingInfo, setSavingInfo] = useState(false);
     const [infoDraft, setInfoDraft] = useState<InfoDraft>({
         lessonContent: '', previousLessonContent: '', totalTaskLength: 0, nextHomework: '',
     });
+    const [mailTemplates, setMailTemplates] = useState<MailTemplateOption[]>([]);
+    const [templatesLoading, setTemplatesLoading] = useState(false);
+    const [templatePicker, setTemplatePicker] = useState<TemplatePickerState | null>(null);
+    const [pickedTemplateId, setPickedTemplateId] = useState<number | null>(null);
+
+    // Danh sách template công ty, tải lại mỗi lần mở hộp thoại để thấy template admin vừa thêm
+    const loadMailTemplates = async () => {
+        setTemplatesLoading(true);
+        try {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/email-templates`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const data = await res.json().catch(() => []);
+            if (!res.ok) throw new Error(data?.message || `Lỗi HTTP: ${res.status}`);
+            const list: MailTemplateOption[] = Array.isArray(data) ? data : [];
+            setMailTemplates(list);
+            // Chọn sẵn template dùng lần trước (nếu vẫn còn), không thì template đầu tiên
+            setPickedTemplateId(prev => {
+                let last: number | null = prev;
+                if (last === null) {
+                    try { last = Number(localStorage.getItem(LAST_TEMPLATE_KEY)) || null; } catch { last = null; }
+                }
+                return list.some(t => t.id === last) ? last : list[0]?.id ?? null;
+            });
+        } catch (err: any) {
+            message.error(`Không tải được danh sách template mail: ${err?.message || ''}`);
+        } finally {
+            setTemplatesLoading(false);
+        }
+    };
+
+    const openTemplatePicker = (picker: TemplatePickerState) => {
+        setTemplatePicker(picker);
+        loadMailTemplates();
+    };
+
+    const confirmTemplatePicker = () => {
+        const template = mailTemplates.find(t => t.id === pickedTemplateId);
+        if (!template || !templatePicker) {
+            message.warning('Vui lòng chọn template công ty.');
+            return;
+        }
+        try { localStorage.setItem(LAST_TEMPLATE_KEY, String(template.id)); } catch { /* bỏ qua */ }
+        const { onPick } = templatePicker;
+        setTemplatePicker(null);
+        onPick(template);
+    };
 
     // Fetch thông tin Header (Lớp và Buổi học)
     useEffect(() => {
@@ -271,9 +351,9 @@ const StudentPerformancePage = () => {
     };
 
     // Gọi API gửi mail kết quả buổi học (query: offset/limit để gửi theo batch, hoặc studentId để gửi riêng 1 học sinh)
-    const requestSendEmails = async (query: string) => {
+    const requestSendEmails = async (query: string, template: MailTemplateOption) => {
         const res = await fetch(
-            `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/lessons/${lessonId}/send-results-emails?${query}`,
+            `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/lessons/${lessonId}/send-results-emails?${query}&templateId=${template.id}`,
             {
                 method: 'POST',
                 headers: {
@@ -302,12 +382,12 @@ const StudentPerformancePage = () => {
     };
 
     // Gửi riêng mail cho 1 học sinh (dùng để gửi lại khi bị lỗi). Trả về true nếu gửi thành công.
-    const handleSendSingleEmail = async (studentId: number, fullName: string, silent = false) => {
+    const handleSendSingleEmail = async (studentId: number, fullName: string, template: MailTemplateOption, silent = false) => {
         if (!token || !classId || !lessonId) return false;
 
         setSendingStudentId(studentId);
         try {
-            const data = await requestSendEmails(`studentId=${studentId}`);
+            const data = await requestSendEmails(`studentId=${studentId}`, template);
             applyMailResult(data);
 
             const failure: MailIssue | undefined = data?.errors?.[0];
@@ -338,7 +418,7 @@ const StudentPerformancePage = () => {
     };
 
     // Gửi lại lần lượt cho tất cả học sinh đang bị lỗi, nghỉ giữa các mail giống lúc gửi cả lớp
-    const handleResendAllFailed = async () => {
+    const handleResendAllFailed = async (template: MailTemplateOption) => {
         const targets = mailReport?.failed ?? [];
         if (targets.length === 0) return;
 
@@ -352,7 +432,7 @@ const StudentPerformancePage = () => {
                     content: `Đang gửi lại ${i + 1}/${targets.length}: ${targets[i].fullName}`,
                     duration: 0,
                 });
-                if (await handleSendSingleEmail(targets[i].studentId, targets[i].fullName, true)) ok++;
+                if (await handleSendSingleEmail(targets[i].studentId, targets[i].fullName, template, true)) ok++;
             }
         } finally {
             setResendingAll(false);
@@ -364,7 +444,7 @@ const StudentPerformancePage = () => {
     };
 
     // Gửi email kết quả buổi học theo nhiều batch nhỏ
-    const handleSendEmails = async () => {
+    const handleSendEmails = async (template: MailTemplateOption) => {
         if (!token) {
             message.error("Bạn chưa đăng nhập.");
             return;
@@ -412,7 +492,7 @@ const StudentPerformancePage = () => {
 
                 setEmailProgress(`Đang gửi email... Đã xử lý ${offset}/${totalStudents || "?"}`);
 
-                const data = await requestSendEmails(`offset=${offset}&limit=${limit}`);
+                const data = await requestSendEmails(`offset=${offset}&limit=${limit}`, template);
                 applyMailResult(data);
 
                 totalStudents = data?.totalStudents ?? totalStudents;
@@ -458,7 +538,7 @@ const StudentPerformancePage = () => {
             } else {
                 message.success({
                     key: messageKey,
-                    content: `Đã gửi email xong. Thành công: ${totalSent} (kèm bài chấm: ${totalWithGradedFile}) | Bỏ qua thiếu email: ${totalSkipped}`,
+                    content: `Đã gửi email xong (template ${template.companyName}). Thành công: ${totalSent} (kèm bài chấm: ${totalWithGradedFile}) | Bỏ qua thiếu email: ${totalSkipped}`,
                     duration: 5,
                 });
             }
@@ -563,13 +643,25 @@ const StudentPerformancePage = () => {
             title: 'Tên bài sai',
             dataIndex: ['performance', 'incorrectTasks'],
             key: 'incorrectTasks',
-            render: (value: string) => value ? value.replace(/"/g, '') : ''
+            width: 200,
+            render: (value: string) => {
+                const text = value ? value.replace(/"/g, '') : '';
+                return text
+                    ? <Tooltip title={text}><div style={CLAMP_2_LINES}>{text}</div></Tooltip>
+                    : '';
+            }
         },
         {
             title: 'Tên bài thiếu',
             dataIndex: ['performance', 'missingTasks'],
             key: 'missingTasks',
-            render: (value: string) => value ? value.replace(/"/g, '') : '-'
+            width: 200,
+            render: (value: string) => {
+                const text = value ? value.replace(/"/g, '') : '';
+                return text
+                    ? <Tooltip title={text}><div style={CLAMP_2_LINES}>{text}</div></Tooltip>
+                    : '-';
+            }
         },
         {
             title: 'Trình bày',
@@ -587,13 +679,33 @@ const StudentPerformancePage = () => {
             title: 'Nhận xét',
             dataIndex: ['performance', 'comment'],
             key: 'comment',
-            width: 480,
-            // Giữ xuống dòng của nhận xét (nhập từ Excel) và giới hạn bề rộng để chữ tự xuống dòng
-            render: (comment: string | null, record: StudentPerformance) => comment
-                ? <div style={{ whiteSpace: 'pre-line', minWidth: 320, maxWidth: 560 }}>{comment}</div>
-                : (!record.performance || (!record.performance.doneTask && !record.performance.totalScore))
-                    ? <Text type="secondary">Con chưa nộp bài tập về nhà</Text>
-                    : <Text type="secondary">-</Text>,
+            width: 360,
+            // Chỉ hiện 2 dòng đầu cho gọn bảng, bấm vào ô để đọc toàn bộ nhận xét
+            render: (comment: string | null, record: StudentPerformance) => {
+                if (!comment) {
+                    return (!record.performance || (!record.performance.doneTask && !record.performance.totalScore))
+                        ? <Text type="secondary">Con chưa nộp bài tập về nhà</Text>
+                        : <Text type="secondary">-</Text>;
+                }
+                return (
+                    <Tooltip title="Bấm để xem toàn bộ nhận xét">
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            style={{ ...CLAMP_2_LINES, cursor: 'pointer' }}
+                            onClick={() => setCommentView({ fullName: record.fullName, comment })}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setCommentView({ fullName: record.fullName, comment });
+                                }
+                            }}
+                        >
+                            {comment}
+                        </div>
+                    </Tooltip>
+                );
+            },
         },
         {
             title: 'Bài chấm',
@@ -637,24 +749,21 @@ const StudentPerformancePage = () => {
                         )}
                         {st?.status === 'skipped' && <Tag color="warning" style={{ margin: 0 }}>Thiếu email</Tag>}
                         <Tooltip title={disabledReason || `Gửi mail riêng tới ${record.parentEmail}`}>
-                            <Popconfirm
-                                title={`Gửi mail riêng cho phụ huynh ${record.fullName}?`}
-                                description={`Mail kết quả buổi học sẽ được gửi tới ${record.parentEmail}`}
-                                onConfirm={() => handleSendSingleEmail(record.id, record.fullName)}
-                                okText="Gửi"
-                                cancelText="Hủy"
+                            <Button
+                                size="small"
+                                danger={st?.status === 'failed'}
+                                icon={st?.status === 'failed' ? <RedoOutlined /> : <SendOutlined />}
+                                loading={sendingStudentId === record.id}
                                 disabled={!!disabledReason || busy}
+                                onClick={() => openTemplatePicker({
+                                    title: `Gửi mail riêng cho phụ huynh ${record.fullName}`,
+                                    description: `Mail kết quả buổi học sẽ được gửi tới ${record.parentEmail}.`,
+                                    okText: 'Gửi',
+                                    onPick: t => handleSendSingleEmail(record.id, record.fullName, t),
+                                })}
                             >
-                                <Button
-                                    size="small"
-                                    danger={st?.status === 'failed'}
-                                    icon={st?.status === 'failed' ? <RedoOutlined /> : <SendOutlined />}
-                                    loading={sendingStudentId === record.id}
-                                    disabled={!!disabledReason || busy}
-                                >
-                                    {st?.status === 'failed' ? 'Gửi lại' : 'Gửi riêng'}
-                                </Button>
-                            </Popconfirm>
+                                {st?.status === 'failed' ? 'Gửi lại' : 'Gửi riêng'}
+                            </Button>
                         </Tooltip>
                     </Space>
                 );
@@ -716,7 +825,12 @@ const StudentPerformancePage = () => {
                     icon={<RedoOutlined />}
                     loading={sendingStudentId === r.studentId}
                     disabled={emailLoading || resendingAll || (sendingStudentId !== null && sendingStudentId !== r.studentId)}
-                    onClick={() => handleSendSingleEmail(r.studentId, r.fullName)}
+                    onClick={() => openTemplatePicker({
+                        title: `Gửi lại mail cho phụ huynh ${r.fullName}`,
+                        description: `Mail kết quả buổi học sẽ được gửi tới ${r.email || 'email phụ huynh'}.`,
+                        okText: 'Gửi lại',
+                        onPick: t => handleSendSingleEmail(r.studentId, r.fullName, t),
+                    })}
                 >
                     Gửi lại
                 </Button>
@@ -744,23 +858,20 @@ const StudentPerformancePage = () => {
                         <div style={{ position: screens.xl ? 'absolute' : 'static', right: 0, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 10 }}>
                             {/* Gửi email */}
                             <Tooltip title={!headerInfo.isLocked ? 'Vui lòng chốt kết quả trước khi gửi email' : 'Gửi email kết quả buổi học cho phụ huynh các học sinh có mặt'}>
-                                <Popconfirm
-                                    title="Gửi email kết quả buổi học?"
-                                    description="Hệ thống sẽ gửi email tới phụ huynh của các học sinh có mặt (học sinh vắng không nhận mail). Bạn chắc chắn muốn gửi?"
-                                    onConfirm={handleSendEmails}
-                                    okText="Gửi ngay"
-                                    cancelText="Hủy"
-                                    disabled={!headerInfo.isLocked}
+                                <Button
+                                    type="primary"
+                                    icon={<MailOutlined />}
+                                    loading={emailLoading}
+                                    disabled={!headerInfo.isLocked || resendingAll || sendingStudentId !== null}
+                                    onClick={() => openTemplatePicker({
+                                        title: 'Gửi email kết quả buổi học',
+                                        description: 'Hệ thống sẽ gửi email tới phụ huynh của các học sinh có mặt (học sinh vắng không nhận mail).',
+                                        okText: 'Gửi ngay',
+                                        onPick: handleSendEmails,
+                                    })}
                                 >
-                                    <Button
-                                        type="primary"
-                                        icon={<MailOutlined />}
-                                        loading={emailLoading}
-                                        disabled={!headerInfo.isLocked || resendingAll || sendingStudentId !== null}
-                                    >
-                                        Gửi email
-                                    </Button>
-                                </Popconfirm>
+                                    Gửi email
+                                </Button>
                             </Tooltip>
 
                             {/* Chốt/Mở khóa */}
@@ -901,7 +1012,12 @@ const StudentPerformancePage = () => {
                                         icon={<RedoOutlined />}
                                         loading={resendingAll}
                                         disabled={emailLoading || (sendingStudentId !== null && !resendingAll)}
-                                        onClick={handleResendAllFailed}
+                                        onClick={() => openTemplatePicker({
+                                            title: `Gửi lại cho ${mailReport.failed.length} học sinh bị lỗi`,
+                                            description: 'Mail sẽ được gửi lại lần lượt cho từng học sinh trong danh sách lỗi.',
+                                            okText: 'Gửi lại',
+                                            onPick: handleResendAllFailed,
+                                        })}
                                     >
                                         Gửi lại tất cả
                                     </Button>
@@ -952,6 +1068,7 @@ const StudentPerformancePage = () => {
                     dataSource={studentPerformances}
                     rowKey="id"
                     bordered
+                    size="small"
                     scroll={{ x: 'max-content' }}
                     pagination={{
                         defaultPageSize: 10,
@@ -965,6 +1082,58 @@ const StudentPerformancePage = () => {
                     }}
                 />
             )}
+
+            {/* Chọn template công ty trước khi gửi mail */}
+            <Modal
+                open={!!templatePicker}
+                title={templatePicker?.title}
+                onCancel={() => setTemplatePicker(null)}
+                onOk={confirmTemplatePicker}
+                okText={templatePicker?.okText}
+                cancelText="Hủy"
+                okButtonProps={{ icon: <SendOutlined />, disabled: templatesLoading || !pickedTemplateId }}
+            >
+                <div style={{ marginBottom: 12 }}>{templatePicker?.description}</div>
+                <Text strong>Bạn muốn gửi mail theo template công ty nào?</Text>
+                <div style={{ marginTop: 12, minHeight: 60 }}>
+                    {templatesLoading ? (
+                        <div style={{ textAlign: 'center', padding: 16 }}><Spin /></div>
+                    ) : mailTemplates.length === 0 ? (
+                        <Empty description="Chưa có template nào. Hãy nhờ admin tạo template mail." />
+                    ) : (
+                        <Radio.Group
+                            value={pickedTemplateId}
+                            onChange={e => setPickedTemplateId(e.target.value)}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                        >
+                            {mailTemplates.map(t => (
+                                <Radio key={t.id} value={t.id} style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: '8px 12px', margin: 0 }}>
+                                    <Space align="center">
+                                        {t.logoUrl && <img src={t.logoUrl} alt={t.companyName} style={{ height: 24, maxWidth: 80, objectFit: 'contain' }} />}
+                                        <div>
+                                            <Text strong>{t.companyName}</Text>
+                                            <div><Text type="secondary" style={{ fontSize: 12 }}>{t.subject}</Text></div>
+                                        </div>
+                                    </Space>
+                                </Radio>
+                            ))}
+                        </Radio.Group>
+                    )}
+                </div>
+            </Modal>
+
+            {/* Xem toàn bộ nhận xét khi bấm vào ô trong bảng */}
+            <Modal
+                open={!!commentView}
+                title={commentView ? `Nhận xét – ${commentView.fullName}` : ''}
+                onCancel={() => setCommentView(null)}
+                footer={<Button onClick={() => setCommentView(null)}>Đóng</Button>}
+                width={720}
+            >
+                <div style={{ whiteSpace: 'pre-line', maxHeight: '60vh', overflowY: 'auto' }}>
+                    {commentView?.comment}
+                </div>
+            </Modal>
         </div>
     );
 };
