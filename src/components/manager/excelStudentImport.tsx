@@ -118,6 +118,15 @@ const findValue = (row: Record<string, unknown>, aliases: string[]): string => {
     return value === null || value === undefined ? '' : String(value).trim();
 };
 
+// Ô số điện thoại kiểu Number trong Excel mất số 0 đầu (0912345678 → 912345678).
+// SĐT Việt Nam 10 số bắt đầu bằng 0 → còn 9 chữ số không có 0 đầu thì bù lại.
+const normalizePhone = (value: unknown): string => {
+    const text = value === null || value === undefined ? '' : String(value).trim();
+    const digits = text.replace(/[\s.\-()]/g, '');
+    if (/^\d{9}$/.test(digits) && !digits.startsWith('0')) return '0' + digits;
+    return text;
+};
+
 export const formatISODate = (dob?: string) => (dob ? dob.split('-').reverse().join('/') : '');
 
 export const formatRowDOB = (row: ExcelStudentRow) => formatISODate(row.DOB) || row.DOBRaw || '—';
@@ -161,7 +170,7 @@ export const parseStudentWorkbook = async (file: File): Promise<ParsedStudentWor
                 DOBRaw: String(dobRaw ?? '').trim(),
                 school: findValue(row, HEADER_ALIASES.school),
                 parentEmail: findValue(row, HEADER_ALIASES.parentEmail),
-                parentPhoneNumber: findValue(row, HEADER_ALIASES.parentPhoneNumber),
+                parentPhoneNumber: normalizePhone(findRawValue(row, HEADER_ALIASES.parentPhoneNumber)),
                 studyStatus: findValue(row, HEADER_ALIASES.studyStatus)
             };
         })

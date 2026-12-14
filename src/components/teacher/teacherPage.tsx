@@ -62,7 +62,9 @@ interface ClassDetail {
     students: StudentRecord[];
 }
 
-type SkillLabel = 'Tốt' | 'Khá' | 'Trung bình';
+type SkillLabel = 'Tốt' | 'Khá' | 'Trung bình' | 'Yếu';
+// Thứ tự từ thấp lên cao — dùng để chọn mức thấp hơn khi hoà
+const SKILL_ORDER_LOW_TO_HIGH: SkillLabel[] = ['Yếu', 'Trung bình', 'Khá', 'Tốt'];
 
 type BarDatum = {
     classId: number;
@@ -71,6 +73,8 @@ type BarDatum = {
     good: number; // Tốt
     fair: number; // Khá
     avg: number; // Trung bình
+    weak: number; // Yếu
+    unrated: number; // không có buổi/đánh giá kỹ năng trong tuần
 };
 
 type TeachingEvent = {
@@ -92,39 +96,29 @@ function normalizeSkill(raw: string): SkillLabel | null {
     if (s === 'tốt' || s === 'tot') return 'Tốt';
     if (s === 'khá' || s === 'kha') return 'Khá';
     if (s === 'trung bình' || s === 'trung binh') return 'Trung bình';
+    if (s === 'yếu' || s === 'yeu') return 'Yếu';
     return null;
 }
 
 /**
  * Gộp skills của 1 học sinh trong tuần:
  * - majority vote
- * - nếu hòa -> chọn mức thấp hơn (an toàn): Tốt > Khá > Trung bình
- * - nếu không có skills -> Trung bình (mặc định)
+ * - nếu hòa -> chọn mức thấp hơn (an toàn): Tốt > Khá > Trung bình > Yếu
+ * - nếu không có đánh giá kỹ năng nào trong tuần -> null (chưa đánh giá, không tính vào mức nào)
  */
-function aggregateWeeklySkill(perfsInWeek: Performance[]): SkillLabel {
-    const counts: Record<SkillLabel, number> = { 'Tốt': 0, 'Khá': 0, 'Trung bình': 0 };
+function aggregateWeeklySkill(perfsInWeek: Performance[]): SkillLabel | null {
+    const counts: Record<SkillLabel, number> = { 'Tốt': 0, 'Khá': 0, 'Trung bình': 0, 'Yếu': 0 };
 
     for (const p of perfsInWeek) {
         const label = normalizeSkill(p.skills);
         if (label) counts[label] += 1;
     }
 
-    const max = Math.max(counts['Tốt'], counts['Khá'], counts['Trung bình']);
-    if (max === 0) return 'Trung bình';
+    const max = Math.max(...SKILL_ORDER_LOW_TO_HIGH.map(k => counts[k]));
+    if (max === 0) return null;
 
-    const candidates: SkillLabel[] = [];
-    (['Tốt', 'Khá', 'Trung bình'] as SkillLabel[]).forEach(k => {
-        if (counts[k] === max) candidates.push(k);
-    });
-
-    // tie-break: chọn mức thấp hơn
-    if (candidates.length > 1) {
-        if (candidates.includes('Trung bình')) return 'Trung bình';
-        if (candidates.includes('Khá')) return 'Khá';
-        return 'Tốt';
-    }
-
-    return candidates[0];
+    // Duyệt từ thấp lên cao: mức đầu tiên đạt max chính là "mức thấp hơn" khi hoà
+    return SKILL_ORDER_LOW_TO_HIGH.find(k => counts[k] === max) ?? null;
 }
 
 function mapStudyDayToDayjsDay(study_day: string): number | null {
@@ -174,6 +168,8 @@ function StackedBarChart({ data }: { data: BarDatum[] }) {
                 <span><Tag color="green">Tốt</Tag></span>
                 <span><Tag color="blue">Khá</Tag></span>
                 <span><Tag color="orange">Trung bình</Tag></span>
+                <span><Tag color="red">Yếu</Tag></span>
+                <span><Tag>Chưa đánh giá</Tag></span>
             </div>
 
             <div style={{ display: 'flex', gap: 14, alignItems: 'flex-end', overflowX: 'auto', paddingBottom: 8 }}>
@@ -184,6 +180,8 @@ function StackedBarChart({ data }: { data: BarDatum[] }) {
                     const goodPct = (d.good / total) * 100;
                     const fairPct = (d.fair / total) * 100;
                     const avgPct = (d.avg / total) * 100;
+                    const weakPct = (d.weak / total) * 100;
+                    const unratedPct = (d.unrated / total) * 100;
 
                     return (
                         <div key={d.classId} style={{ width: 76, flex: '0 0 auto' }}>
@@ -202,7 +200,7 @@ function StackedBarChart({ data }: { data: BarDatum[] }) {
                             </div>
 
                             <div
-                                title={`Tốt: ${d.good} | Khá: ${d.fair} | Trung bình: ${d.avg} | Tổng: ${d.totalStudents}`}
+                                title={`Tốt: ${d.good} | Khá: ${d.fair} | Trung bình: ${d.avg} | Yếu: ${d.weak} | Chưa đánh giá: ${d.unrated} | Tổng: ${d.totalStudents}`}
                                 style={{
                                     height: heightPx,
                                     width: 44,
@@ -217,6 +215,8 @@ function StackedBarChart({ data }: { data: BarDatum[] }) {
                                 }}
                             >
                                 {/* bottom -> top */}
+                                <div style={{ height: `${unratedPct}%`, background: '#d9d9d9' }} />
+                                <div style={{ height: `${weakPct}%`, background: '#f5222d' }} />
                                 <div style={{ height: `${avgPct}%`, background: '#fa8c16' }} />
                                 <div style={{ height: `${fairPct}%`, background: '#1677ff' }} />
                                 <div style={{ height: `${goodPct}%`, background: '#52c41a' }} />
@@ -232,7 +232,7 @@ function StackedBarChart({ data }: { data: BarDatum[] }) {
 
             <div style={{ marginTop: 12 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                    * Biểu đồ là số học sinh theo skills (Tốt/Khá/Trung bình). Nếu 1 học sinh có nhiều buổi trong tuần: lấy theo đa số;
+                    * Biểu đồ là số học sinh theo skills (Tốt/Khá/Trung bình/Yếu; không có đánh giá trong tuần = Chưa đánh giá). Nếu 1 học sinh có nhiều buổi trong tuần: lấy theo đa số;
                     nếu hòa thì chọn mức thấp hơn.
                 </Text>
             </div>
@@ -330,7 +330,7 @@ const TeacherPage = () => {
                     );
                     const sessionIds = new Set(sessionsInWeek.map(s => s.id));
 
-                    let good = 0, fair = 0, avg = 0;
+                    let good = 0, fair = 0, avg = 0, weak = 0, unrated = 0;
 
                     for (const st of detail.students) {
                         const perfInWeek = st.performance.filter(p => sessionIds.has(p.sessionId));
@@ -338,7 +338,9 @@ const TeacherPage = () => {
 
                         if (weeklySkill === 'Tốt') good++;
                         else if (weeklySkill === 'Khá') fair++;
-                        else avg++;
+                        else if (weeklySkill === 'Trung bình') avg++;
+                        else if (weeklySkill === 'Yếu') weak++;
+                        else unrated++;
                     }
 
                     return {
@@ -348,6 +350,8 @@ const TeacherPage = () => {
                         good,
                         fair,
                         avg,
+                        weak,
+                        unrated,
                     };
                 });
 

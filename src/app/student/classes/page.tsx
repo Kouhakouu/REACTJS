@@ -24,17 +24,22 @@ interface ClassSummary {
 }
 
 export default function StudentClassesPage() {
-    const { token } = useContext(AuthContext);
+    const { token, initialized } = useContext(AuthContext);
     const [classes, setClasses] = useState<ClassSummary[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
+        // Effect của trang chạy trước AuthProvider đọc xong token → phải đợi initialized,
+        // nếu không lỗi "không tìm thấy token" sẽ bị giữ lại kể cả khi fetch sau đó thành công
+        if (!initialized) return;
         if (!token) {
             setError('Không tìm thấy token, vui lòng đăng nhập lại.');
             setLoading(false);
             return;
         }
+        setError(null);
+        setLoading(true);
 
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/student/classes`, {
             headers: { Authorization: `Bearer ${token}` }
@@ -43,7 +48,7 @@ export default function StudentClassesPage() {
             .then(data => Array.isArray(data) ? setClasses(data) : setError('Dữ liệu trả về không hợp lệ.'))
             .catch(e => setError('Lỗi khi gọi API: ' + e.message))
             .finally(() => setLoading(false));
-    }, [token]);
+    }, [token, initialized]);
 
     if (loading) return <Spin size="large" style={{ display: 'block', marginTop: 50 }} />;
     if (error) return <Alert type="error" message={error} />;

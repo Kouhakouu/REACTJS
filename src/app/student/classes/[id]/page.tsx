@@ -42,17 +42,21 @@ interface ClassDetail {
 
 export default function StudentClassDetailPage() {
     const params = useParams();
-    const { token } = useContext(AuthContext);
+    const { token, initialized } = useContext(AuthContext);
     const [classDetail, setClassDetail] = useState<ClassDetail | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
+        // Đợi AuthProvider đọc xong token (xem student/classes/page.tsx)
+        if (!initialized) return;
         if (!token) {
             setError('Không tìm thấy token, vui lòng đăng nhập lại.');
             setLoading(false);
             return;
         }
+        setError(null);
+        setLoading(true);
 
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/student/classes/${params.id}`, {
             headers: { Authorization: `Bearer ${token}` }
@@ -64,7 +68,7 @@ export default function StudentClassDetailPage() {
             .then(data => setClassDetail(data))
             .catch(e => setError('Lỗi khi gọi API: ' + e.message))
             .finally(() => setLoading(false));
-    }, [token, params.id]);
+    }, [token, initialized, params.id]);
 
     if (loading) return <Spin size="large" style={{ display: 'block', marginTop: 50 }} />;
     if (error) return <Alert type="error" message={error} />;

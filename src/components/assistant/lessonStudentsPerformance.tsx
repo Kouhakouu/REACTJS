@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Spin, Table, Typography, message, Switch } from 'antd'; // 1. Import Switch
 import { authHeaders } from '@/utils/authHeaders';
+import { tasksText } from '@/utils/tasksText';
 
 const { Title } = Typography;
 
@@ -37,10 +38,15 @@ const LessonStudentsPerformance = ({
                 `${process.env.NEXT_PUBLIC_BACKEND_PORT}/assistant/classes/${params.id}/lessons/${params.lessonId}/students-performance`,
                 { headers: authHeaders() }
             );
-            const json = await res.json();
+            const json = await res.json().catch(() => null);
+            if (!res.ok || !Array.isArray(json)) {
+                // 401/403/404 trả về { message } — đưa object vào Table sẽ làm sập trang
+                throw new Error(json?.message || 'Không thể tải thông tin hiệu suất học sinh!');
+            }
             setData(json);
-        } catch (error) {
-            message.error("Không thể tải thông tin hiệu suất học sinh!");
+        } catch (error: any) {
+            setData([]);
+            message.error(error?.message || "Không thể tải thông tin hiệu suất học sinh!");
         } finally {
             setLoading(false);
         }
@@ -112,15 +118,13 @@ const LessonStudentsPerformance = ({
                             title: 'Tên bài sai',
                             dataIndex: ['performance', 'incorrectTasks'],
                             key: 'incorrectTasks',
-                            render: (value: string) =>
-                                value ? value.replace(/"/g, '') : ''
+                            render: (value: unknown) => tasksText(value)
                         },
                         {
                             title: 'Tên bài thiếu',
                             dataIndex: ['performance', 'missingTasks'],
                             key: 'missingTasks',
-                            render: (value: string) =>
-                                value ? value.replace(/"/g, '') : ''
+                            render: (value: unknown) => tasksText(value)
                         },
                         { title: 'Trình bày', dataIndex: ['performance', 'presentation'], key: 'presentation' },
                         { title: 'Kỹ năng', dataIndex: ['performance', 'skills'], key: 'skills' },

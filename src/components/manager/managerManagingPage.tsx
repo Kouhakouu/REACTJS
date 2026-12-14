@@ -8,7 +8,8 @@ import {
     FileTextOutlined,
     UsergroupAddOutlined,
     UserOutlined,
-    CalendarOutlined
+    CalendarOutlined,
+    BarChartOutlined
 } from "@ant-design/icons";
 import { formatWeekday, formatTime } from "@/utils/formatDate";
 
@@ -131,6 +132,12 @@ const ManagerManagingPage = () => {
                                 <Text>
                                     <Link href={`/manager/managing/${cls.id}/lessons`}>
                                         <CalendarOutlined style={{ marginRight: 8 }} /> Xem danh sách buổi học
+                                    </Link>
+                                </Text>
+                                <br />
+                                <Text>
+                                    <Link href={`/manager?classId=${cls.id}`}>
+                                        <BarChartOutlined style={{ marginRight: 8 }} /> Xem kết quả BTVN
                                     </Link>
                                 </Text>
                             </div>

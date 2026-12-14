@@ -17,4 +17,16 @@ http.interceptors.request.use((config) => {
     return config;
 });
 
+// Token hết hạn/không hợp lệ → báo AuthProvider đăng xuất (trừ /auth/*: sai mật khẩu cũng là 401)
+http.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        const url: string = error?.config?.url || '';
+        if (error?.response?.status === 401 && !url.startsWith('/auth/') && typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('auth:expired'));
+        }
+        return Promise.reject(error);
+    }
+);
+
 export default http;

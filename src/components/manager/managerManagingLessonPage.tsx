@@ -2,11 +2,11 @@
 'use client'
 
 import React, { useEffect, useState, useContext } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link'; // Import Link from next/link
 import { AuthContext } from '@/library/authContext';
-import { List, Spin, Alert, Typography, Button, Modal, Form, DatePicker, Select, Space, Popconfirm, message } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, EyeOutlined, FileExcelOutlined } from '@ant-design/icons'; // Added EyeOutlined
+import { List, Spin, Alert, Typography, Button, Modal, Form, DatePicker, Space, Popconfirm, message } from 'antd';
+import { BarChartOutlined, DeleteOutlined, FileExcelOutlined } from '@ant-design/icons';
 import { formatDate } from '@/utils/formatDate';
 import CreateLessonFromExcelModal from './createLessonFromExcelModal';
 
@@ -20,14 +20,12 @@ interface Lesson {
 }
 
 const ManagerManagingLessonPage = () => {
-    const router = useRouter();
     const params = useParams();
     const { token } = useContext(AuthContext);
     const classId = params.id as string | undefined;
     const [lessons, setLessons] = useState<Lesson[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [className, setClassName] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
     const [form] = Form.useForm();
@@ -69,8 +67,9 @@ const ManagerManagingLessonPage = () => {
             } else {
                 throw new Error("Dữ liệu buổi học không hợp lệ.");
             }
-        } catch (err) {
+        } catch (err: any) {
             console.error(`Failed to fetch lessons for class ${classId}:`, err);
+            setError(err?.message || 'Không thể tải danh sách buổi học.');
         } finally {
             setLoading(false);
         }
@@ -81,8 +80,6 @@ const ManagerManagingLessonPage = () => {
     useEffect(() => {
         fetchLessons();
     }, [classId, token]);
-
-    const pageTitle = className ? `Danh sách Buổi học - ${className}` : `Danh sách Buổi học`;
 
     const handleCreateLesson = async () => {
         try {
@@ -141,6 +138,9 @@ const ManagerManagingLessonPage = () => {
                 <Button icon={<FileExcelOutlined />} onClick={() => setIsExcelModalOpen(true)}>
                     Tạo buổi học từ Excel
                 </Button>
+                <Link href={`/manager?classId=${classId}`}>
+                    <Button icon={<BarChartOutlined />}>Xem kết quả BTVN của lớp</Button>
+                </Link>
             </Space>
 
             <CreateLessonFromExcelModal

@@ -39,8 +39,10 @@ const AdminCourseManagement = () => {
                 headers: { Authorization: `Bearer ${token}` }
             });
             const data = await res.json();
+            if (!res.ok || !Array.isArray(data)) throw new Error(data?.message);
             setCourses(data);
         } catch {
+            setCourses([]);
             message.error('Không thể tải danh sách khóa học');
         } finally {
             setLoading(false);

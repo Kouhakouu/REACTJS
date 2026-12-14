@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useContext } from 'react';
+import { useEffect, useState, useContext, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { Button, Card, Typography, message, Table, Tabs, Collapse, Input, Space, Row, Col, AutoComplete, Tooltip, Popconfirm, Select, Upload, Modal } from 'antd';
 import { CloseOutlined, RobotOutlined, ThunderboltOutlined, SaveOutlined, UploadOutlined, DeleteOutlined, FilePdfOutlined, CloudUploadOutlined } from '@ant-design/icons';
@@ -10,6 +10,7 @@ import { formatDate } from '@/utils/formatDate';
 import { buildComment } from '@/utils/homeworkComment';
 import { uploadGradedFile, MAX_GRADED_FILE_SIZE } from '@/utils/gradedFileUpload';
 import BulkResultImport from './bulkResultImport';
+import { tasksText } from '@/utils/tasksText';
 
 const { Title, Text } = Typography;
 
@@ -91,6 +92,7 @@ const StudentHomework = () => {
     // State cho phần chấm bài
     const [customTasks, setCustomTasks] = useState<string>('');
     const [initialTasks, setInitialTasks] = useState<string[]>([]);
+    const lessonExpandRequestRef = useRef(0);
     const [taskScores, setTaskScores] = useState<Record<string, number>>({});
     const [studentName, setStudentName] = useState<string>('');
     // Lưu id học sinh đã chọn từ danh sách để xử lý đúng trường hợp trùng tên
@@ -180,12 +182,8 @@ const StudentHomework = () => {
             'Tổng số BTVN làm đúng': item.performance
                 ? `${item.performance.totalScore} / ${item.performance.doneTask}`.replace(/"/g, '')
                 : '0 / 0',
-            'Tên bài sai': item.performance && item.performance.incorrectTasks
-                ? item.performance.incorrectTasks.replace(/"/g, '')
-                : '',
-            'Tên bài thiếu': item.performance && item.performance.missingTasks
-                ? item.performance.missingTasks.replace(/"/g, '')
-                : '',
+            'Tên bài sai': tasksText(item.performance?.incorrectTasks),
+            'Tên bài thiếu': tasksText(item.performance?.missingTasks),
             'Trình bày': item.performance && item.performance.presentation
                 ? item.performance.presentation.replace(/"/g, '')
                 : '',
@@ -277,19 +275,27 @@ const StudentHomework = () => {
 
     // Khi mở một panel (buổi học) trong Collapse, gọi API lấy dữ liệu học sinh và load danh sách bài tập
     const handleLessonExpand = async (activeKey: string | string[] | null) => {
-        if (!activeKey) {
+        // Collapse accordion trả về mảng ([] khi đóng, ['12'] khi mở) hoặc chuỗi tuỳ phiên bản
+        const key = Array.isArray(activeKey) ? activeKey[0] : activeKey;
+        // Mỗi lần mở/đóng tăng mã yêu cầu; phản hồi của lần mở cũ về muộn sẽ bị bỏ qua,
+        // tránh chấm buổi B nhưng danh sách bài / kết quả lại là của buổi A.
+        const requestId = ++lessonExpandRequestRef.current;
+        if (!key) {
             setSelectedLesson(null);
             setLessonPerformance([]);
             setPerformanceDrafts({});
             return;
         }
-        const lessonId: number = Number(activeKey as string);
+        const lessonId: number = Number(key);
         const lesson = lessons.find((item: Lesson) => item.id === lessonId);
         if (lesson && selectedClass) {
+            setLessonPerformance([]);
+            setPerformanceDrafts({});
             setSelectedLesson(lesson);
             setEditedLessonContent(lesson.lessonContent);
             setEditedNextHomework(lesson.nextHomework || '');
             const tasks: string[] = await loadHomeworkList(lesson);
+            if (requestId !== lessonExpandRequestRef.current) return;
             setInitialTasks(tasks);
             setTaskScores(Object.fromEntries(tasks.map((task: string) => [task, -1])));
             try {
@@ -299,9 +305,11 @@ const StudentHomework = () => {
                 );
                 if (!res.ok) throw new Error('Error fetching lesson performance');
                 const data: StudentPerformance[] = await res.json();
+                if (requestId !== lessonExpandRequestRef.current) return;
                 setLessonPerformance(data);
                 setPerformanceDrafts(buildPerformanceDrafts(data));
             } catch (error) {
+                if (requestId !== lessonExpandRequestRef.current) return;
                 console.error(error);
                 message.error('Không thể lấy hiệu suất học sinh của buổi học');
             }
@@ -799,13 +807,13 @@ const StudentHomework = () => {
             title: 'Tên bài sai',
             dataIndex: ['performance', 'incorrectTasks'],
             key: 'incorrectTasks',
-            render: (tasks: string) => (tasks && tasks.trim() !== "" ? tasks.replace(/"/g, '') : 'Không có')
+            render: (tasks: unknown) => tasksText(tasks) || 'Không có'
         },
         {
             title: 'Tên bài thiếu',
             dataIndex: ['performance', 'missingTasks'],
             key: 'missingTasks',
-            render: (tasks: string) => (tasks && tasks.trim() !== "" ? tasks.replace(/"/g, '') : 'Không có')
+            render: (tasks: unknown) => tasksText(tasks) || 'Không có'
         },
         {
             title: 'Trình bày',

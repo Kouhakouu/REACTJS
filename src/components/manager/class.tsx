@@ -18,6 +18,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { FileExcelOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { authHeaders } from '@/utils/authHeaders';
 import ImportClassStudentsFromExcelModal from './importClassStudentsFromExcelModal';
+import StudentHomeworkDrawer from './studentHomeworkDrawer';
 
 const { Title, Text } = Typography;
 
@@ -63,6 +64,8 @@ const Class = ({ params }: { params: { id: string } }) => {
     const [addingStudents, setAddingStudents] = useState(false);
     const [removingStudentId, setRemovingStudentId] = useState<number | null>(null);
     const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
+    // Học sinh đang mở khung kết quả BTVN
+    const [drawerStudent, setDrawerStudent] = useState<number | null>(null);
 
     const classId = params.id;
 
@@ -221,7 +224,12 @@ const Class = ({ params }: { params: { id: string } }) => {
         {
             title: 'Họ và tên',
             dataIndex: 'fullName',
-            key: 'fullName'
+            key: 'fullName',
+            render: (name: string, record) => (
+                <Button type="link" style={{ padding: 0, height: 'auto' }} onClick={() => setDrawerStudent(record.id)}>
+                    {name}
+                </Button>
+            )
         },
         {
             title: 'Ngày sinh',
@@ -384,6 +392,8 @@ const Class = ({ params }: { params: { id: string } }) => {
                     }}
                 />
             </Modal>
+
+            <StudentHomeworkDrawer studentId={drawerStudent} onClose={() => setDrawerStudent(null)} />
 
             <ImportClassStudentsFromExcelModal
                 open={isExcelModalOpen}

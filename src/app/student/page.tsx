@@ -18,11 +18,12 @@ interface ClassSummary {
 }
 
 export default function StudentDashboard() {
-    const { user, token } = useContext(AuthContext);
+    const { user, token, initialized } = useContext(AuthContext);
     const [classes, setClasses] = useState<ClassSummary[]>([]);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        if (!initialized) return; // đợi AuthProvider đọc xong token, tránh nháy "0 lớp"
         if (!token) { setLoading(false); return; }
 
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/student/classes`, {
@@ -32,7 +33,7 @@ export default function StudentDashboard() {
             .then(data => Array.isArray(data) && setClasses(data))
             .catch(() => { })
             .finally(() => setLoading(false));
-    }, [token]);
+    }, [token, initialized]);
 
     // Tính tỉ lệ chuyên cần không cần thêm endpoint mới — để thống kê sau khi có dữ liệu lesson
     const classesWithSchedule = classes.filter(c => c.schedule);

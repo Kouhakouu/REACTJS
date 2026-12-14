@@ -109,6 +109,14 @@ const parseResultWorkbook = async (file: File): Promise<ExcelResultRow[]> => {
         incorrectTasks: col('incorrectTasks'), missingTasks: col('missingTasks'),
         presentation: col('presentation'), skills: col('skills'), comment: col('comment'),
     };
+    // Thiếu cột số liệu thì ô rỗng bị hiểu là 0 → ghi đè điểm đã chấm thành 0/0 cho cả lớp. Dừng ngay.
+    const missingColumns = [
+        idx.doneTask === -1 && '"Tổng số BTVN đã làm"',
+        idx.totalScore === -1 && '"Tổng số BTVN làm đúng"',
+    ].filter(Boolean);
+    if (missingColumns.length > 0) {
+        throw new Error(`Không tìm thấy cột ${missingColumns.join(' và ')} trong file Excel.`);
+    }
     // Ô có xuống dòng (Alt+Enter) giữ nguyên, chỉ chuẩn hoá \r\n -> \n
     const cell = (r: unknown[], i: number) => {
         const v = i >= 0 ? r[i] : '';

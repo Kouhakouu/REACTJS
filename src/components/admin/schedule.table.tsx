@@ -153,7 +153,8 @@ const ScheduleTable: React.FC = () => {
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/get-class-info`, { headers: authHeaders() })
             .then((res) => res.json())
             .then((data: ClassInfo[]) => {
-                setClassData(data);
+                // Lỗi 401/403 trả { message } → giữ mảng rỗng, tránh .filter is not a function
+                setClassData(Array.isArray(data) ? data : []);
                 setLoading(false);
             })
             .catch((error) => {
@@ -167,7 +168,7 @@ const ScheduleTable: React.FC = () => {
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/get-schedules`, { headers: authHeaders() })
             .then((res) => res.json())
             .then((data: ClassSchedule[]) => {
-                setScheduleData(data);
+                setScheduleData(Array.isArray(data) ? data : []);
             })
             .catch((error) => {
                 console.error('Error fetching schedules:', error);

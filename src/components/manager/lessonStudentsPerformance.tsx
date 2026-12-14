@@ -4,9 +4,11 @@ import React, { useEffect, useState, useContext } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AuthContext } from '@/library/authContext';
 import { Table, Spin, Typography, Switch, message, Descriptions, Button, Popconfirm, Tooltip, Input, InputNumber, Space, Grid, Alert, Tag, Modal, Radio, Empty } from 'antd';
-import { LockOutlined, UnlockOutlined, MailOutlined, EditOutlined, SaveOutlined, FilePdfOutlined, RedoOutlined, SendOutlined } from '@ant-design/icons';
+import { LockOutlined, UnlockOutlined, MailOutlined, EditOutlined, SaveOutlined, FilePdfOutlined, RedoOutlined, SendOutlined, MessageOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { formatDate } from '@/utils/formatDate';
+import EditPerformanceModal, { EditablePerformance } from './editPerformanceModal';
+import { tasksText } from '@/utils/tasksText';
 
 const { Title, Text } = Typography;
 
@@ -100,6 +102,24 @@ interface TemplatePickerState {
     onPick: (template: MailTemplateOption) => void;
 }
 
+// Tin Zalo (ZNS) tóm tắt kết quả gửi tới SĐT phụ huynh
+type ZaloStatus = {
+    status: 'sent' | 'failed' | 'skipped';
+    dryRun?: boolean;
+    // Nội dung tin (backend dựng sẵn), hiện trong tooltip để quản lý kiểm tra
+    text?: string;
+    reason?: string;
+    error?: string;
+};
+
+interface ZaloReport {
+    failed: MailIssue[];
+    skipped: MailIssue[];
+    abortedMessage?: string;
+    // Lượt gửi chạy ở chế độ thử: backend chưa bật gửi Zalo thật
+    dryRun?: boolean;
+}
+
 const LAST_TEMPLATE_KEY = 'manager:lastMailTemplateId';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -130,6 +150,8 @@ const StudentPerformancePage = () => {
     const [resendingAll, setResendingAll] = useState(false);
     // Nhận xét đang xem toàn văn (bấm vào ô Nhận xét trong bảng)
     const [commentView, setCommentView] = useState<{ fullName: string; comment: string } | null>(null);
+    // Học sinh đang được quản lý sửa kết quả BTVN
+    const [editingStudent, setEditingStudent] = useState<StudentPerformance | null>(null);
     const [isEditingInfo, setIsEditingInfo] = useState(false);
     const [savingInfo, setSavingInfo] = useState(false);
     const [infoDraft, setInfoDraft] = useState<InfoDraft>({
@@ -139,6 +161,10 @@ const StudentPerformancePage = () => {
     const [templatesLoading, setTemplatesLoading] = useState(false);
     const [templatePicker, setTemplatePicker] = useState<TemplatePickerState | null>(null);
     const [pickedTemplateId, setPickedTemplateId] = useState<number | null>(null);
+    const [zaloLoading, setZaloLoading] = useState(false);
+    const [zaloStatus, setZaloStatus] = useState<Record<number, ZaloStatus>>({});
+    const [zaloReport, setZaloReport] = useState<ZaloReport | null>(null);
+    const [zaloSendingStudentId, setZaloSendingStudentId] = useState<number | null>(null);
 
     // Danh sách template công ty, tải lại mỗi lần mở hộp thoại để thấy template admin vừa thêm
     const loadMailTemplates = async () => {
@@ -333,7 +359,9 @@ const StudentPerformancePage = () => {
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
-                }
+                },
+                // Gửi trạng thái mong muốn thay vì "đảo" để không mở khoá nhầm khi dữ liệu trên màn hình đã cũ
+                body: JSON.stringify({ isLocked: !headerInfo.isLocked })
             });
 
             if (!res.ok) throw new Error('Action failed');
@@ -571,6 +599,192 @@ const StudentPerformancePage = () => {
         }
     };
 
+    // ===== Gửi tin Zalo (ZNS) tóm tắt kết quả tới SĐT phụ huynh =====
+    // query: offset/limit để gửi theo batch, hoặc studentId để gửi riêng 1 học sinh
+    const requestSendZalo = async (query: string) => {
+        const res = await fetch(
+            `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/lessons/${lessonId}/send-results-zalo?${query}`,
+            {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+            }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data?.message || `Lỗi HTTP: ${res.status}`);
+        }
+        return data;
+    };
+
+    // Cập nhật cột "Gửi Zalo" theo kết quả 1 lần gọi API
+    const applyZaloResult = (data: any) => {
+        const textById = new Map<number, string>(
+            (data?.previews ?? []).map((p: { studentId: number; text: string }) => [p.studentId, p.text])
+        );
+        setZaloStatus(prev => {
+            const next = { ...prev };
+            (data?.sentStudentIds ?? []).forEach((id: number) => {
+                next[id] = { status: 'sent', dryRun: !!data?.dryRun, text: textById.get(id) };
+            });
+            (data?.errors ?? []).forEach((e: MailIssue) => {
+                next[e.studentId] = { status: 'failed', reason: e.reason, error: e.error, text: textById.get(e.studentId) };
+            });
+            (data?.skippedStudents ?? []).forEach((s: MailIssue) => {
+                next[s.studentId] = { status: 'skipped', reason: s.reason };
+            });
+            return next;
+        });
+    };
+
+    // Gửi riêng tin Zalo cho 1 học sinh (dùng để gửi lại khi bị lỗi). Trả về true nếu gửi thành công.
+    const handleSendSingleZalo = async (studentId: number, fullName: string, silent = false) => {
+        if (!token || !classId || !lessonId) return false;
+
+        setZaloSendingStudentId(studentId);
+        try {
+            const data = await requestSendZalo(`studentId=${studentId}`);
+            applyZaloResult(data);
+
+            const skipped: MailIssue | undefined = data?.skippedStudents?.[0];
+            if (skipped) {
+                if (!silent) message.warning(`Không gửi Zalo cho ${fullName}: ${skipped.reason || 'thiếu SĐT phụ huynh'}`, 6);
+                return false;
+            }
+
+            const failure: MailIssue | undefined = data?.errors?.[0];
+            if (failure) {
+                setZaloReport(prev => {
+                    const failed = prev?.failed ?? [];
+                    const exists = failed.some(f => f.studentId === studentId);
+                    return {
+                        ...prev,
+                        failed: exists ? failed.map(f => (f.studentId === studentId ? failure : f)) : [...failed, failure],
+                        skipped: prev?.skipped ?? [],
+                    };
+                });
+                if (!silent) message.error(`Gửi Zalo cho ${fullName} thất bại: ${failure.reason || failure.error}`, 6);
+                return false;
+            }
+
+            setZaloReport(prev => prev && { ...prev, failed: prev.failed.filter(f => f.studentId !== studentId) });
+            if (!silent) {
+                if (data?.dryRun) message.info(`Chế độ thử: đã dựng tin Zalo cho ${fullName}, chưa gửi thật.`);
+                else message.success(`Đã gửi Zalo cho phụ huynh ${fullName}`);
+            }
+            return true;
+        } catch (err: any) {
+            if (!silent) message.error(`Gửi Zalo cho ${fullName} thất bại: ${err?.message || 'Lỗi không xác định'}`, 6);
+            return false;
+        } finally {
+            setZaloSendingStudentId(null);
+        }
+    };
+
+    const handleResendAllZaloFailed = async () => {
+        const targets = zaloReport?.failed ?? [];
+        if (targets.length === 0) return;
+
+        setZaloLoading(true);
+        let ok = 0;
+        try {
+            for (let i = 0; i < targets.length; i++) {
+                message.loading({
+                    key: 'resend-zalo-progress',
+                    content: `Đang gửi lại Zalo ${i + 1}/${targets.length}: ${targets[i].fullName}`,
+                    duration: 0,
+                });
+                if (await handleSendSingleZalo(targets[i].studentId, targets[i].fullName, true)) ok++;
+            }
+        } finally {
+            setZaloLoading(false);
+        }
+
+        const content = `Gửi lại Zalo xong: thành công ${ok}/${targets.length}`;
+        if (ok === targets.length) message.success({ key: 'resend-zalo-progress', content, duration: 5 });
+        else message.warning({ key: 'resend-zalo-progress', content: `${content}. Xem danh sách lỗi bên dưới.`, duration: 6 });
+    };
+
+    // Gửi tin Zalo cho cả lớp theo nhiều batch (ZNS nhanh hơn mail nên mỗi batch 10 học sinh, không cần nghỉ)
+    const handleSendZalo = async () => {
+        if (!token || !classId || !lessonId) {
+            message.error("Bạn chưa đăng nhập hoặc thiếu classId/lessonId.");
+            return;
+        }
+        if (!headerInfo.isLocked) {
+            message.warning("Vui lòng chốt kết quả trước khi gửi Zalo.");
+            return;
+        }
+
+        setZaloLoading(true);
+        setZaloReport(null);
+        setZaloStatus({});
+
+        const messageKey = 'send-zalo-progress';
+        const limit = 10;
+        let offset = 0;
+        let totalStudents = 0;
+        let totalSent = 0;
+        let totalFailed = 0;
+        let totalSkipped = 0;
+        let dryRun = false;
+        const allErrors: MailIssue[] = [];
+        const allSkipped: MailIssue[] = [];
+
+        try {
+            while (true) {
+                message.loading({
+                    key: messageKey,
+                    content: `Đang gửi Zalo... Đã xử lý ${offset}/${totalStudents || '?'}`,
+                    duration: 0,
+                });
+
+                const data = await requestSendZalo(`offset=${offset}&limit=${limit}`);
+                applyZaloResult(data);
+
+                dryRun = !!data?.dryRun;
+                totalStudents = data?.totalStudents ?? totalStudents;
+                totalSent += data?.stats?.sent ?? 0;
+                totalFailed += data?.stats?.failed ?? 0;
+                totalSkipped += data?.stats?.skippedNoPhone ?? 0;
+                if (Array.isArray(data?.errors)) allErrors.push(...data.errors);
+                if (Array.isArray(data?.skippedStudents)) allSkipped.push(...data.skippedStudents);
+
+                offset = data?.batch?.nextOffset ?? offset + limit;
+                if (!(data?.batch?.hasMore ?? false)) break;
+            }
+
+            if (dryRun || allErrors.length > 0 || allSkipped.length > 0) {
+                setZaloReport({ failed: allErrors, skipped: allSkipped, dryRun });
+            }
+
+            const summary = `Thành công: ${totalSent} | Lỗi: ${totalFailed} | Thiếu/sai SĐT: ${totalSkipped}`;
+            if (dryRun) {
+                message.info({
+                    key: messageKey,
+                    content: `Chế độ thử: đã dựng ${totalSent} tin Zalo, CHƯA gửi thật. Di chuột vào ô "Gửi Zalo" để xem nội dung tin.`,
+                    duration: 8,
+                });
+            } else if (totalFailed > 0) {
+                message.warning({ key: messageKey, content: `${summary}. Xem danh sách lỗi phía trên bảng để gửi lại.`, duration: 8 });
+            } else {
+                message.success({ key: messageKey, content: `Đã gửi Zalo xong. ${summary}`, duration: 5 });
+            }
+        } catch (error: any) {
+            console.error(error);
+            setZaloReport({
+                failed: allErrors,
+                skipped: allSkipped,
+                dryRun,
+                abortedMessage: `${error?.message || 'Lỗi khi gửi Zalo'} - đã dừng ở học sinh thứ ${offset + 1}/${totalStudents || '?'}. Các học sinh từ đó trở đi chưa được gửi, hãy gửi riêng hoặc bấm "Gửi Zalo" lại.`,
+            });
+            message.error({ key: messageKey, content: error?.message || 'Lỗi khi gửi Zalo!', duration: 6 });
+        } finally {
+            setZaloLoading(false);
+        }
+    };
+
+    const zaloBusy = zaloLoading || zaloSendingStudentId !== null;
+
     const columns: ColumnsType<StudentPerformance> = [
         {
             title: 'STT',
@@ -620,8 +834,9 @@ const StudentPerformancePage = () => {
             dataIndex: ['performance', 'doneTask'],
             key: 'doneTask',
             align: 'center',
+            sorter: (a, b) => (a.performance?.doneTask ?? -1) - (b.performance?.doneTask ?? -1),
             // Chưa nhập điểm = chưa nộp BTVN, mail gửi phụ huynh sẽ ghi 0
-            render: (done: number | null) => done !== null ? done : (
+            render: (done: number | null | undefined) => done != null ? done : (
                 <Tooltip title="Chưa nhập điểm – email sẽ ghi 0">
                     <Text type="secondary">0</Text>
                 </Tooltip>
@@ -633,7 +848,7 @@ const StudentPerformancePage = () => {
             key: 'totalScore',
             align: 'center',
             sorter: (a, b) => (a.performance?.totalScore ?? -1) - (b.performance?.totalScore ?? -1),
-            render: (score: number | null) => score !== null ? score : (
+            render: (score: number | null | undefined) => score != null ? score : (
                 <Tooltip title="Chưa nhập điểm – email sẽ ghi 0">
                     <Text type="secondary">0</Text>
                 </Tooltip>
@@ -644,8 +859,8 @@ const StudentPerformancePage = () => {
             dataIndex: ['performance', 'incorrectTasks'],
             key: 'incorrectTasks',
             width: 200,
-            render: (value: string) => {
-                const text = value ? value.replace(/"/g, '') : '';
+            render: (value: unknown) => {
+                const text = tasksText(value);
                 return text
                     ? <Tooltip title={text}><div style={CLAMP_2_LINES}>{text}</div></Tooltip>
                     : '';
@@ -656,8 +871,8 @@ const StudentPerformancePage = () => {
             dataIndex: ['performance', 'missingTasks'],
             key: 'missingTasks',
             width: 200,
-            render: (value: string) => {
-                const text = value ? value.replace(/"/g, '') : '';
+            render: (value: unknown) => {
+                const text = tasksText(value);
                 return text
                     ? <Tooltip title={text}><div style={CLAMP_2_LINES}>{text}</div></Tooltip>
                     : '-';
@@ -706,6 +921,24 @@ const StudentPerformancePage = () => {
                     </Tooltip>
                 );
             },
+        },
+        {
+            title: 'Sửa kết quả',
+            key: 'edit',
+            align: 'center',
+            width: 110,
+            render: (_, record: StudentPerformance) => (
+                <Tooltip title={headerInfo.isLocked ? 'Buổi học đã chốt – mở khóa để sửa kết quả' : `Sửa kết quả của ${record.fullName}`}>
+                    <Button
+                        size="small"
+                        icon={<EditOutlined />}
+                        disabled={!!headerInfo.isLocked}
+                        onClick={() => setEditingStudent(record)}
+                    >
+                        Sửa
+                    </Button>
+                </Tooltip>
+            ),
         },
         {
             title: 'Bài chấm',
@@ -768,6 +1001,124 @@ const StudentPerformancePage = () => {
                     </Space>
                 );
             },
+        },
+        {
+            title: 'Gửi Zalo',
+            key: 'zalo',
+            align: 'center',
+            width: 150,
+            render: (_, record: StudentPerformance) => {
+                const st = zaloStatus[record.id];
+                const disabledReason = !headerInfo.isLocked
+                    ? 'Vui lòng chốt kết quả trước khi gửi Zalo'
+                    : !record.attendance
+                        ? 'Học sinh vắng không nhận tin Zalo'
+                        : !record.parentPhoneNumber
+                            ? 'Học sinh chưa có SĐT phụ huynh'
+                            : null;
+                const busy = zaloLoading || (zaloSendingStudentId !== null && zaloSendingStudentId !== record.id);
+                const statusTitle = (
+                    <>
+                        {st?.text && <div style={{ whiteSpace: 'pre-line' }}>{st.text}</div>}
+                        {st?.reason && <div>{st.reason}{st.error && st.error !== st.reason ? ` (${st.error})` : ''}</div>}
+                    </>
+                );
+
+                return (
+                    <Space direction="vertical" size={4} align="center">
+                        {st && (
+                            <Tooltip title={statusTitle}>
+                                {st.status === 'sent'
+                                    ? (st.dryRun
+                                        ? <Tag color="processing" style={{ margin: 0 }}>Thử (chưa gửi)</Tag>
+                                        : <Tag color="success" style={{ margin: 0 }}>Đã gửi</Tag>)
+                                    : st.status === 'failed'
+                                        ? <Tag color="error" style={{ margin: 0 }}>Gửi lỗi</Tag>
+                                        : <Tag color="warning" style={{ margin: 0 }}>Thiếu/sai SĐT</Tag>}
+                            </Tooltip>
+                        )}
+                        <Popconfirm
+                            title={`Gửi Zalo riêng cho phụ huynh ${record.fullName}?`}
+                            description={`Tin tóm tắt kết quả sẽ được gửi tới SĐT ${record.parentPhoneNumber}.`}
+                            okText="Gửi"
+                            cancelText="Hủy"
+                            placement="left"
+                            disabled={!!disabledReason || busy}
+                            onConfirm={() => handleSendSingleZalo(record.id, record.fullName)}
+                        >
+                            {/* Chỉ hiện tooltip khi nút bị khoá (để giải thích lý do): khi nút bấm được,
+                                tooltip sẽ đè lên nút "Gửi" của hộp xác nhận. Tooltip bọc trực tiếp Button
+                                để antd vẫn hiện được khi nút disabled. */}
+                            <Tooltip title={disabledReason}>
+                                <Button
+                                    size="small"
+                                    danger={st?.status === 'failed'}
+                                    icon={st?.status === 'failed' ? <RedoOutlined /> : <MessageOutlined />}
+                                    loading={zaloSendingStudentId === record.id}
+                                    disabled={!!disabledReason || busy}
+                                >
+                                    {st?.status === 'failed' ? 'Gửi lại' : 'Gửi riêng'}
+                                </Button>
+                            </Tooltip>
+                        </Popconfirm>
+                    </Space>
+                );
+            },
+        },
+    ];
+
+    // Bảng các học sinh gửi Zalo bị lỗi, để quản lý gửi lại riêng
+    const zaloFailedColumns: ColumnsType<MailIssue> = [
+        {
+            title: 'STT',
+            key: 'index',
+            align: 'center',
+            width: 60,
+            render: (_, __, index) => index + 1,
+        },
+        {
+            title: 'Học sinh',
+            key: 'student',
+            render: (_, r) => (
+                <>
+                    <Text strong>{r.fullName}</Text>
+                    {r.school && <div><Text type="secondary" style={{ fontSize: 12 }}>{r.school}</Text></div>}
+                </>
+            ),
+        },
+        {
+            title: 'SĐT phụ huynh',
+            dataIndex: 'parentPhoneNumber',
+            key: 'parentPhoneNumber',
+            render: (phone: string | null) => phone || <Text type="secondary">-</Text>,
+        },
+        {
+            title: 'Lý do lỗi',
+            key: 'reason',
+            render: (_, r) => (
+                <>
+                    <Text type="danger">{r.reason || 'Lỗi không xác định'}</Text>
+                    {r.error && r.error !== r.reason && <div><Text type="secondary" style={{ fontSize: 12 }}>{r.error}</Text></div>}
+                </>
+            ),
+        },
+        {
+            title: 'Thao tác',
+            key: 'action',
+            align: 'center',
+            width: 110,
+            render: (_, r) => (
+                <Button
+                    size="small"
+                    type="primary"
+                    icon={<RedoOutlined />}
+                    loading={zaloSendingStudentId === r.studentId}
+                    disabled={zaloLoading || (zaloSendingStudentId !== null && zaloSendingStudentId !== r.studentId)}
+                    onClick={() => handleSendSingleZalo(r.studentId, r.fullName)}
+                >
+                    Gửi lại
+                </Button>
+            ),
         },
     ];
 
@@ -873,6 +1224,33 @@ const StudentPerformancePage = () => {
                                     Gửi email
                                 </Button>
                             </Tooltip>
+
+                            {/* Gửi Zalo (ZNS) */}
+                            <Popconfirm
+                                title="Gửi Zalo kết quả buổi học?"
+                                description={
+                                    <div style={{ maxWidth: 320 }}>
+                                        Tin Zalo tóm tắt (số bài làm được / làm đúng, hoặc &quot;Con chưa nộp BTVN&quot;) sẽ được gửi tới SĐT phụ huynh của các học sinh có mặt. Mỗi tin gửi thành công bị tính phí ZNS.
+                                    </div>
+                                }
+                                okText="Gửi ngay"
+                                cancelText="Hủy"
+                                disabled={!headerInfo.isLocked || zaloBusy}
+                                onConfirm={handleSendZalo}
+                            >
+                                {/* Chỉ hiện tooltip khi chưa chốt: khi bấm được, hộp xác nhận đã giải thích đủ */}
+                                <Tooltip title={!headerInfo.isLocked ? 'Vui lòng chốt kết quả trước khi gửi Zalo' : null}>
+                                    <Button
+                                        type="primary"
+                                        icon={<MessageOutlined />}
+                                        loading={zaloLoading}
+                                        disabled={!headerInfo.isLocked || zaloBusy}
+                                        style={headerInfo.isLocked ? { backgroundColor: '#0068ff', borderColor: '#0068ff' } : undefined}
+                                    >
+                                        Gửi Zalo
+                                    </Button>
+                                </Tooltip>
+                            </Popconfirm>
 
                             {/* Chốt/Mở khóa */}
                             {headerInfo.isLocked ? (
@@ -1062,6 +1440,81 @@ const StudentPerformancePage = () => {
                 </div>
             )}
 
+            {!loading && zaloReport && (
+                <div style={{ marginBottom: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {zaloReport.dryRun && (
+                        <Alert
+                            type="info"
+                            showIcon
+                            message="Zalo đang ở chế độ thử: chưa có tin nào được gửi thật"
+                            description='Hệ thống mới chỉ dựng nội dung tin, di chuột vào ô "Thử (chưa gửi)" ở cột Gửi Zalo để xem. Để gửi thật, quản trị cần cấu hình Zalo OA/ZNS ở backend (ZALO_ZNS_MODE).'
+                        />
+                    )}
+
+                    {zaloReport.abortedMessage && (
+                        <Alert type="error" showIcon message="Gửi Zalo bị dừng giữa chừng" description={zaloReport.abortedMessage} />
+                    )}
+
+                    {zaloReport.failed.length > 0 && (
+                        <Alert
+                            type="error"
+                            showIcon
+                            message={
+                                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                    <Text strong>Có {zaloReport.failed.length} học sinh chưa gửi được tin Zalo</Text>
+                                    <Popconfirm
+                                        title={`Gửi lại Zalo cho ${zaloReport.failed.length} học sinh bị lỗi?`}
+                                        okText="Gửi lại"
+                                        cancelText="Hủy"
+                                        disabled={zaloBusy}
+                                        onConfirm={handleResendAllZaloFailed}
+                                    >
+                                        <Button danger icon={<RedoOutlined />} loading={zaloLoading} disabled={zaloBusy}>
+                                            Gửi lại tất cả
+                                        </Button>
+                                    </Popconfirm>
+                                </div>
+                            }
+                            description={
+                                <Table
+                                    columns={zaloFailedColumns}
+                                    dataSource={zaloReport.failed}
+                                    rowKey="studentId"
+                                    size="small"
+                                    pagination={false}
+                                    scroll={{ x: 'max-content' }}
+                                    style={{ marginTop: 8 }}
+                                />
+                            }
+                        />
+                    )}
+
+                    {zaloReport.skipped.length > 0 && (
+                        <Alert
+                            type="warning"
+                            showIcon
+                            message={`${zaloReport.skipped.length} học sinh có mặt nhưng thiếu hoặc sai SĐT phụ huynh nên không được gửi Zalo`}
+                            description={
+                                <ul style={{ margin: 0, paddingLeft: 20 }}>
+                                    {zaloReport.skipped.map(s => (
+                                        <li key={s.studentId}>
+                                            <Text strong>{s.fullName}</Text>
+                                            {s.school && <> - {s.school}</>}
+                                            {' '}- {s.reason || 'Chưa có SĐT phụ huynh'}
+                                            {s.parentPhoneNumber && <> ({s.parentPhoneNumber})</>}
+                                        </li>
+                                    ))}
+                                </ul>
+                            }
+                        />
+                    )}
+
+                    <div style={{ textAlign: 'right' }}>
+                        <Button size="small" onClick={() => setZaloReport(null)}>Ẩn báo cáo gửi Zalo</Button>
+                    </div>
+                </div>
+            )}
+
             {!loading && !error && (
                 <Table
                     columns={columns}
@@ -1121,6 +1574,21 @@ const StudentPerformancePage = () => {
                     )}
                 </div>
             </Modal>
+
+            <EditPerformanceModal
+                open={editingStudent !== null}
+                studentId={editingStudent?.id ?? null}
+                fullName={editingStudent?.fullName ?? ''}
+                performance={editingStudent?.performance ?? null}
+                totalTasks={headerInfo.previousHomeworkCount ?? 0}
+                classId={classId}
+                lessonId={lessonId}
+                token={token}
+                onClose={() => setEditingStudent(null)}
+                onSaved={(studentId: number, perf: EditablePerformance) => {
+                    setStudentPerformances(prev => prev.map(s => s.id === studentId ? { ...s, performance: perf } : s));
+                }}
+            />
 
             {/* Xem toàn bộ nhận xét khi bấm vào ô trong bảng */}
             <Modal
