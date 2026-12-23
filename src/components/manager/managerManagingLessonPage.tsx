@@ -96,7 +96,16 @@ const ManagerManagingLessonPage = () => {
             });
 
             if (response.ok) {
+                const data = await response.json().catch(() => ({}));
                 message.success("Tạo buổi học thành công!");
+                // Buổi đã qua lấy sĩ số theo lịch sử lớp, có thể khác danh sách lớp hiện tại
+                if (data.rosterNotice) {
+                    Modal.info({
+                        title: "Sĩ số buổi học",
+                        content: <div style={{ whiteSpace: "pre-line" }}>{data.rosterNotice}</div>,
+                        okText: "Đã hiểu"
+                    });
+                }
                 setIsModalOpen(false);
                 form.resetFields();
                 fetchLessons()

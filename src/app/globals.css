@@ -216,21 +216,6 @@ body {
    Thành phần riêng
    ========================================================= */
 
-/* Carousel "Các khóa học" ở trang chủ: mọi thẻ cao bằng thẻ có mô tả dài nhất,
-   không để chữ tràn ra ngoài thẻ */
-.course-carousel .slick-track {
-  display: flex !important;
-}
-
-.course-carousel .slick-slide {
-  height: auto !important;
-}
-
-.course-carousel .slick-slide > div,
-.course-carousel .slick-slide > div > div {
-  height: 100%;
-}
-
 /* Lịch dạy / lịch hỗ trợ ở Dashboard (chế độ lịch lớn): bớt lề trong ô
    để đủ chỗ ghi tên lớp và giờ học */
 .schedule-calendar.ant-picker-calendar.ant-picker-calendar-full .ant-picker-panel .ant-picker-calendar-date {

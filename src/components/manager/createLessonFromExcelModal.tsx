@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import type { Dayjs } from 'dayjs';
 import {
     Alert,
     Button,
@@ -36,6 +37,8 @@ const { Text } = Typography;
 
 interface RosterRow extends StudentSummary {
     attendance: boolean;
+    // Trạng thái học trong file ("Bảo lưu"...) của em vắng; null nếu file không có em này
+    absentStatus: string | null;
 }
 
 interface NotInClassRow {
@@ -57,6 +60,8 @@ interface LessonImportPreview {
         skippedCount: number;
     };
     roster: RosterRow[];
+    // Có khi sĩ số buổi đã qua khác danh sách lớp hiện tại
+    rosterNotice: string | null;
     notInClass: NotInClassRow[];
     inactive: InactiveRow[];
     skipped: SkippedRow[];
@@ -81,7 +86,7 @@ const rosterColumns: ColumnsType<RosterRow> = [
         onFilter: (value, record) => record.attendance === value,
         render: (_, record) => (record.attendance
             ? <Tag color="blue">Có mặt</Tag>
-            : <Tag color="orange">Vắng (không có trong file)</Tag>)
+            : <Tag color="orange">Vắng ({record.absentStatus || 'không có trong file'})</Tag>)
     }
 ];
 
@@ -100,11 +105,38 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
     const [preview, setPreview] = useState<LessonImportPreview | null>(null);
     const [previewing, setPreviewing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    // Đổi ngày liên tục thì chỉ nhận kết quả của lần xem trước mới nhất
+    const previewSeq = useRef(0);
 
     const endpoint = `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/lessons/import-excel`;
     const authHeader = { Authorization: `Bearer ${token}` };
 
+    // Sĩ số phụ thuộc ngày học nên phải xem trước lại mỗi khi đổi ngày
+    const loadPreview = async (workbook: ParsedStudentWorkbook, lessonDate?: Dayjs | null) => {
+        const seq = ++previewSeq.current;
+        setPreview(null);
+        setPreviewing(true);
+        try {
+            const data = await postExcelImport<LessonImportPreview>(
+                endpoint,
+                {
+                    dryRun: true,
+                    lessonDate: lessonDate ? lessonDate.toISOString() : undefined,
+                    students: toStudentPayload(workbook.rows)
+                },
+                authHeader
+            );
+            if (seq === previewSeq.current) setPreview(data);
+        } catch (error: any) {
+            if (seq === previewSeq.current) message.error(error.message || 'Không thể xem trước buổi học.');
+        } finally {
+            if (seq === previewSeq.current) setPreviewing(false);
+        }
+    };
+
     const resetState = () => {
+        previewSeq.current += 1;
+        setPreviewing(false);
         form.resetFields();
         setParsed(null);
         setFileName('');
@@ -129,15 +161,9 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                 const workbook = await parseStudentWorkbook(file);
                 setParsed(workbook);
                 setFileName(file.name);
-                const data = await postExcelImport<LessonImportPreview>(
-                    endpoint,
-                    { dryRun: true, students: toStudentPayload(workbook.rows) },
-                    authHeader
-                );
-                setPreview(data);
+                await loadPreview(workbook, form.getFieldValue('lessonDate'));
             } catch (error: any) {
                 message.error(error.message || 'Không thể đọc file Excel.');
-            } finally {
                 setPreviewing(false);
             }
         })();
@@ -209,7 +235,7 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                 style={{ marginBottom: 16 }}
                 message="Chế độ này không thay đổi danh sách lớp"
                 description={
-                    'Chỉ học sinh "Đang học" trong file được điểm danh có mặt. Học sinh của lớp không có trong file sẽ được ghi vắng. '
+                    'Chỉ học sinh "Đang học" trong file được điểm danh có mặt. Học sinh của lớp không có trong file hoặc không "Đang học" sẽ được ghi vắng. '
                     + 'Học sinh trong file nhưng không thuộc lớp sẽ bị bỏ qua. Muốn thêm các em đó vào lớp, hãy dùng "Cập nhật danh sách từ Excel" ở trang lớp.'
                 }
             />
@@ -221,7 +247,11 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                     rules={[{ required: true, message: 'Vui lòng chọn ngày học' }]}
                     extra="File Excel là danh sách học viên nên không chứa ngày buổi học, cần chọn thủ công."
                 >
-                    <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+                    <DatePicker
+                        style={{ width: '100%' }}
+                        format="DD/MM/YYYY"
+                        onChange={(date: Dayjs | null) => { if (parsed) loadPreview(parsed, date); }}
+                    />
                 </Form.Item>
 
                 <Form.Item name="lessonContent" label="Nội dung buổi học (tuỳ chọn)">
@@ -245,6 +275,15 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                 <>
                     <FileClassAlert parsed={parsed} fileName={fileName} systemClassName={preview.class.className} />
 
+                    {preview.rosterNotice && (
+                        <Alert
+                            style={{ marginTop: 8, whiteSpace: 'pre-line' }}
+                            type="warning"
+                            showIcon
+                            message={preview.rosterNotice}
+                        />
+                    )}
+
                     {summary.presentCount === 0 && (
                         <Alert
                             style={{ marginTop: 8 }}
@@ -256,7 +295,7 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                     )}
 
                     <Space wrap style={{ marginTop: 16 }}>
-                        <Tag>Sĩ số lớp: {summary.classSize}</Tag>
+                        <Tag>Sĩ số buổi học: {summary.classSize}</Tag>
                         <Tag color="blue">Có mặt: {summary.presentCount}</Tag>
                         <Tag color="orange">Vắng: {summary.absentCount}</Tag>
                         <Tag color={summary.notInClassCount > 0 ? 'red' : 'default'}>
@@ -282,7 +321,7 @@ const CreateLessonFromExcelModal = ({ open, classId, token, onCancel, onSuccess 
                                         locale={{ emptyText: 'Lớp chưa có học sinh' }}
                                         footer={() => (
                                             <Text type="secondary">
-                                                Buổi học sẽ gồm đủ {preview.roster.length} học sinh của lớp, để trợ giảng chấm bài và gửi mail như buổi học thường.
+                                                Buổi học sẽ gồm đủ {preview.roster.length} học sinh thuộc lớp vào ngày học, để trợ giảng chấm bài và gửi mail như buổi học thường.
                                             </Text>
                                         )}
                                     />

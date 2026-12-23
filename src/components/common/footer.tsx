@@ -1,9 +1,12 @@
 'use client';
 import React from "react";
 import { Layout, Row, Col, Typography } from "antd";
+import { BRANCHES, EMAIL, HOTLINE, ONLINE_CHANNELS } from "./contactInfo";
 
 const { Footer } = Layout;
 const { Title, Paragraph } = Typography;
+
+const [website, ...socials] = ONLINE_CHANNELS;
 
 const FooterComponent = () => {
     return (
@@ -17,19 +20,16 @@ const FooterComponent = () => {
 
                 <Col xs={24} md={10} style={{ paddingLeft: "20px" }}>
                     <Paragraph><strong>Địa chỉ:</strong></Paragraph>
-                    <Paragraph>CS1: NTT12, Thống Nhất Complex, 82 Nguyễn Tuân, Thanh Xuân, Hà Nội.</Paragraph>
-                    <Paragraph>CS2: 02, Liền kề 1, 90 Nguyễn Tuân, Thanh Xuân, Hà Nội.</Paragraph>
-                    <Paragraph>CS3: 12A Lô C, KDT A10, Nam Trung Yên, Trung Hòa, Cầu Giấy, Hà Nội.</Paragraph>
-                    <Paragraph>CS4: 15, Liền kề 4, 90 Nguyễn Tuân, Thanh Xuân, Hà Nội.</Paragraph>
-                    <Paragraph><strong>Hotline:</strong> 1900 368 662</Paragraph>
+                    {BRANCHES.map(({ address }, i) => <Paragraph key={address}>CS{i + 1}: {address}.</Paragraph>)}
+                    <Paragraph><strong>Hotline:</strong> {HOTLINE}</Paragraph>
                 </Col>
 
                 <Col xs={24} md={7} style={{ paddingLeft: "20px" }}>
-                    <Paragraph><strong>Website:</strong> cmath.edu.vn</Paragraph>
-                    <Paragraph><strong>Email:</strong> info@cskh.cmath.edu.vn</Paragraph>
-                    <Paragraph><strong>Facebook:</strong> fb.com/clbtoanhocmuonmau</Paragraph>
-                    <Paragraph><strong>Youtube:</strong> youtube.com/@cmatheducation1800</Paragraph>
-                    <Paragraph><strong>Tiktok:</strong> tiktok.com/@toanthaycan</Paragraph>
+                    <Paragraph><strong>{website.name}:</strong> {website.address}</Paragraph>
+                    <Paragraph><strong>Email:</strong> {EMAIL}</Paragraph>
+                    {socials.map(({ name, address }) => (
+                        <Paragraph key={name}><strong>{name}:</strong> {address}</Paragraph>
+                    ))}
                 </Col>
             </Row>
 

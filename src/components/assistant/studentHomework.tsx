@@ -10,6 +10,10 @@ import { formatDate } from '@/utils/formatDate';
 import { buildComment } from '@/utils/homeworkComment';
 import { uploadGradedFile, MAX_GRADED_FILE_SIZE } from '@/utils/gradedFileUpload';
 import BulkResultImport from './bulkResultImport';
+import ClassListToolbar from './classListToolbar';
+import DraggableClassTabBar, { TAB_PADDING } from './draggableClassTabBar';
+import { loadClassOrder, matchesClassFilter, saveClassOrder, sortClasses } from '@/utils/classList';
+import type { ClassListFilter, ClassListItem } from '@/utils/classList';
 import { tasksText } from '@/utils/tasksText';
 
 const { Title, Text } = Typography;
@@ -32,10 +36,7 @@ const COMMENT_CELL_STYLE: CSSProperties = {
 };
 
 // Các kiểu dữ liệu
-interface AssistantClass {
-    id: number;
-    className: string;
-}
+type AssistantClass = ClassListItem;
 
 interface Lesson {
     id: number;
@@ -76,10 +77,13 @@ const scores: number[] = [0, 0.25, 0.5, 0.75, 1];
 const evaluationOptions = ['Tốt', 'Khá', 'Trung bình', 'Yếu'].map(value => ({ value, label: value }));
 
 const StudentHomework = () => {
-    const { token } = useContext(AuthContext);
+    const { token, user } = useContext(AuthContext);
 
     // State cho danh sách lớp, buổi học và dữ liệu học sinh (lấy từ DB)
     const [assistantClasses, setAssistantClasses] = useState<AssistantClass[]>([]);
+    // Thứ tự lớp do người dùng kéo thả (nhớ trên trình duyệt theo tài khoản) và bộ lọc lớp
+    const [classOrder, setClassOrder] = useState<number[]>([]);
+    const [classFilter, setClassFilter] = useState<ClassListFilter>({ keyword: '' });
     const [selectedClass, setSelectedClass] = useState<AssistantClass | null>(null);
     const [lessons, setLessons] = useState<Lesson[]>([]);
     const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
@@ -210,9 +214,11 @@ const StudentHomework = () => {
                 if (!res.ok) throw new Error('Error fetching classes');
                 const data: AssistantClass[] = await res.json();
                 setAssistantClasses(data);
+                const order = loadClassOrder(user?.id);
+                setClassOrder(order);
                 if (data.length > 0) {
-                    // Tự động chọn lớp đầu tiên
-                    fetchLessonsForClass(data[0]);
+                    // Tự động chọn lớp đầu tiên theo thứ tự người dùng đã xếp
+                    fetchLessonsForClass(sortClasses(data, order)[0]);
                 }
             } catch (error) {
                 console.error(error);
@@ -220,6 +226,24 @@ const StudentHomework = () => {
         };
         fetchClasses();
     }, [token]);
+
+    const sortedClasses = sortClasses(assistantClasses, classOrder);
+    const matchedClasses = sortedClasses.filter(c => matchesClassFilter(c, classFilter));
+    // Giữ lại lớp đang mở dù không khớp bộ lọc, để không ẩn mất phần đang chấm dở
+    const visibleClasses = sortedClasses.filter(c => c.id === selectedClass?.id || matchedClasses.includes(c));
+
+    // Thả tab lên lớp nào thì chiếm vị trí của lớp đó (tính trên toàn bộ danh sách, kể cả lớp đang bị lọc ẩn)
+    const moveClass = (fromKey: string, toKey: string) => {
+        const order = sortedClasses.map(c => c.id);
+        const from = order.indexOf(Number(fromKey));
+        const to = order.indexOf(Number(toKey));
+        if (from < 0 || to < 0 || from === to) return;
+        order.splice(to, 0, order.splice(from, 1)[0]);
+        setClassOrder(order);
+        if (!saveClassOrder(user?.id, order)) {
+            message.warning('Trình duyệt không lưu được thứ tự lớp, thứ tự này chỉ dùng cho lần mở trang hiện tại.');
+        }
+    };
 
     // Hàm lấy danh sách buổi học cho lớp đã chọn
     const fetchLessonsForClass = async (assistantClass: AssistantClass) => {
@@ -987,12 +1011,24 @@ const StudentHomework = () => {
 
     return (
         <div className="page-wrapper">
+            {assistantClasses.length > 0 && (
+                <ClassListToolbar
+                    classes={sortedClasses}
+                    matchedCount={matchedClasses.length}
+                    filter={classFilter}
+                    onFilterChange={setClassFilter}
+                />
+            )}
             <Tabs
                 onChange={handleTabChange}
                 activeKey={selectedClass ? selectedClass.id.toString() : undefined}
                 type="line"
+                indicator={{ size: origin => origin - 2 * TAB_PADDING }}
+                renderTabBar={(props, DefaultTabBar) => (
+                    <DraggableClassTabBar tabBarProps={props} DefaultTabBar={DefaultTabBar} onMove={moveClass} />
+                )}
             >
-                {assistantClasses.map((assistantClass) => (
+                {visibleClasses.map((assistantClass) => (
                     <Tabs.TabPane tab={`${assistantClass.className}`} key={assistantClass.id.toString()}>
                         {lessons.length > 0 ? (
                             <Collapse accordion onChange={handleLessonExpand}>

@@ -1,7 +1,7 @@
 'use client';
 import React, { useState } from "react";
 import { Layout, Menu, Button, Drawer } from "antd";
-import { InfoCircleOutlined, TrophyOutlined, BookOutlined, SolutionOutlined, FileTextOutlined, ReadOutlined, PhoneOutlined, LoginOutlined, UserAddOutlined, SmileOutlined, MenuOutlined, UserOutlined } from "@ant-design/icons";
+import { InfoCircleOutlined, TrophyOutlined, BookOutlined, SolutionOutlined, ReadOutlined, PhoneOutlined, LoginOutlined, UserAddOutlined, SmileOutlined, MenuOutlined, UserOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { MenuProps } from "antd";
@@ -46,11 +46,7 @@ const menuItems: MenuProps['items'] = [
             },
         ],
     },
-    {
-        key: "/documents",
-        icon: <FileTextOutlined />,
-        label: <Link href="/documents">Tài liệu</Link>,
-    },
+    // Tạm ẩn mục "Tài liệu" (/documents) cho tới khi có trang này
     {
         key: "/news",
         icon: <ReadOutlined />,

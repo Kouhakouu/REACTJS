@@ -1,8 +1,9 @@
 'use client'
 
 import React, { useMemo, useState } from 'react';
-import { Alert, Button, Modal, Space, Table, Tabs, Tag, Typography, Upload, message } from 'antd';
+import { Alert, Button, DatePicker, Modal, Space, Table, Tabs, Tag, Typography, Upload, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs, { Dayjs } from 'dayjs';
 import { UploadOutlined } from '@ant-design/icons';
 import { authHeaders } from '@/utils/authHeaders';
 import {
@@ -193,6 +194,8 @@ const ImportClassStudentsFromExcelModal = ({ open, classId, onCancel, onSuccess 
     const [addSelection, setAddSelection] = useState<React.Key[]>([]);
     const [previewing, setPreviewing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    // Ngày vào/rời lớp áp dụng cho mọi học sinh được thêm hoặc xoá trong lần cập nhật này
+    const [effectiveDate, setEffectiveDate] = useState<Dayjs>(() => dayjs());
 
     const endpoint = `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/students/import-excel`;
 
@@ -202,6 +205,7 @@ const ImportClassStudentsFromExcelModal = ({ open, classId, onCancel, onSuccess 
         setPreview(null);
         setRemoveSelection([]);
         setAddSelection([]);
+        setEffectiveDate(dayjs());
     };
 
     const handleClose = () => {
@@ -253,7 +257,13 @@ const ImportClassStudentsFromExcelModal = ({ open, classId, onCancel, onSuccess 
                 .map(e => e.rowNumber);
             const data = await postExcelImport<RosterImportPreview & { message?: string }>(
                 endpoint,
-                { dryRun: false, students: toStudentPayload(parsed.rows), keepStudentIds, excludeRowNumbers },
+                {
+                    dryRun: false,
+                    students: toStudentPayload(parsed.rows),
+                    keepStudentIds,
+                    excludeRowNumbers,
+                    effectiveDate: effectiveDate.format('YYYY-MM-DD')
+                },
                 authHeaders()
             );
             message.success(data.message || 'Đã cập nhật danh sách lớp.');
@@ -278,7 +288,7 @@ const ImportClassStudentsFromExcelModal = ({ open, classId, onCancel, onSuccess 
         }
         Modal.confirm({
             title: `Xoá ${removeCount} học sinh khỏi lớp ${preview.class.className}?`,
-            content: 'Các em sẽ bị bỏ khỏi danh sách lớp và khỏi các buổi học chưa chốt. Hồ sơ học sinh và kết quả ở các buổi đã chốt vẫn được giữ.',
+            content: `Các em sẽ bị bỏ khỏi danh sách lớp và khỏi các buổi chưa chốt từ ngày ${effectiveDate.format('DD/MM/YYYY')}. Hồ sơ, các buổi trước đó và các buổi đã có kết quả vẫn được giữ.`,
             okText: 'Xác nhận cập nhật',
             okButtonProps: { danger: true },
             cancelText: 'Xem lại',
@@ -321,11 +331,24 @@ const ImportClassStudentsFromExcelModal = ({ open, classId, onCancel, onSuccess 
                 description={
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                         <li>Lớp chỉ còn những học sinh &quot;Đang học&quot; trong file: em còn thiếu được thêm vào (tạo hồ sơ mới nếu chưa có).</li>
-                        <li>Em không có trong file hoặc &quot;Bảo lưu&quot;/&quot;Chờ thanh toán&quot; bị xoá khỏi lớp và các buổi học chưa chốt; hồ sơ và kết quả buổi đã chốt vẫn giữ.</li>
+                        <li>Em không có trong file hoặc &quot;Bảo lưu&quot;/&quot;Chờ thanh toán&quot; bị xoá khỏi lớp; hồ sơ và kết quả các buổi đã học vẫn giữ.</li>
+                        <li>Việc thêm và xoá chỉ áp dụng cho các buổi chưa chốt từ ngày áp dụng trở đi.</li>
                         <li>Ngày sinh, trường học, email phụ huynh lấy theo file; ô trường/email trống trong file sẽ xoá trắng trong hồ sơ.</li>
                     </ul>
                 }
             />
+
+            <Space wrap style={{ marginBottom: 16 }}>
+                <span>Ngày áp dụng:</span>
+                <DatePicker
+                    format="DD/MM/YYYY"
+                    allowClear={false}
+                    value={effectiveDate}
+                    onChange={(d) => d && setEffectiveDate(d)}
+                    disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+                />
+            </Space>
+            <br />
 
             <Upload beforeUpload={handleFileUpload} showUploadList={false} accept=".xlsx,.xls">
                 <Button icon={<UploadOutlined />} loading={previewing}>Chọn file Excel danh sách học viên</Button>

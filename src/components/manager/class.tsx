@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Button,
     Col,
+    DatePicker,
     Input,
     Modal,
     Popconfirm,
     Row,
+    Select,
     Space,
     Spin,
     Table,
@@ -15,6 +17,7 @@ import {
     message
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs, { Dayjs } from 'dayjs';
 import { FileExcelOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { authHeaders } from '@/utils/authHeaders';
 import ImportClassStudentsFromExcelModal from './importClassStudentsFromExcelModal';
@@ -37,6 +40,12 @@ interface AvailableStudent extends Student {
         className: string;
         gradeLevel: string;
     }[];
+}
+
+interface ClassOption {
+    id: number;
+    className: string;
+    gradeLevel: string;
 }
 
 interface ClassDetail {
@@ -63,6 +72,16 @@ const Class = ({ params }: { params: { id: string } }) => {
     const [availableLoading, setAvailableLoading] = useState(false);
     const [addingStudents, setAddingStudents] = useState(false);
     const [removingStudentId, setRemovingStudentId] = useState<number | null>(null);
+    // Ngày vào lớp / ngày rời lớp: chỉ các buổi chưa chốt từ ngày này trở đi bị thay đổi
+    const [joinDate, setJoinDate] = useState<Dayjs>(() => dayjs());
+    const [leaveDate, setLeaveDate] = useState<Dayjs>(() => dayjs());
+    // Hộp thoại chuyển lớp
+    const [transferring, setTransferring] = useState<Student | null>(null);
+    const [classOptions, setClassOptions] = useState<ClassOption[]>([]);
+    const [classOptionsLoading, setClassOptionsLoading] = useState(false);
+    const [toClassId, setToClassId] = useState<number | null>(null);
+    const [transferDate, setTransferDate] = useState<Dayjs>(() => dayjs());
+    const [transferSubmitting, setTransferSubmitting] = useState(false);
     const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
     // Học sinh đang mở khung kết quả BTVN
     const [drawerStudent, setDrawerStudent] = useState<number | null>(null);
@@ -149,6 +168,7 @@ const Class = ({ params }: { params: { id: string } }) => {
 
     const openAddModal = () => {
         setIsAddModalOpen(true);
+        setJoinDate(dayjs());
         setAvailableSearchTerm('');
         setSelectedStudentIds([]);
         fetchAvailableStudents();
@@ -173,7 +193,10 @@ const Class = ({ params }: { params: { id: string } }) => {
                 {
                     method: 'POST',
                     headers: authHeaders({ 'Content-Type': 'application/json' }),
-                    body: JSON.stringify({ studentIds: selectedStudentIds })
+                    body: JSON.stringify({
+                        studentIds: selectedStudentIds,
+                        effectiveDate: joinDate.format('YYYY-MM-DD')
+                    })
                 }
             );
 
@@ -198,7 +221,7 @@ const Class = ({ params }: { params: { id: string } }) => {
         setRemovingStudentId(studentId);
         try {
             const res = await fetch(
-                `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/students/${studentId}`,
+                `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/students/${studentId}?effectiveDate=${leaveDate.format('YYYY-MM-DD')}`,
                 {
                     method: 'DELETE',
                     headers: authHeaders()
@@ -217,6 +240,51 @@ const Class = ({ params }: { params: { id: string } }) => {
             message.error(error.message || 'Không thể xoá học sinh khỏi lớp.');
         } finally {
             setRemovingStudentId(null);
+        }
+    };
+
+    const openTransferModal = async (student: Student) => {
+        setTransferring(student);
+        setToClassId(null);
+        setTransferDate(dayjs());
+        setClassOptionsLoading(true);
+        try {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes`, { headers: authHeaders() });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !Array.isArray(data)) throw new Error(data?.message);
+            setClassOptions(
+                (data as ClassOption[])
+                    .filter((cls) => String(cls.id) !== String(classId))
+                    .sort((a, b) => a.className.localeCompare(b.className, 'vi'))
+            );
+        } catch (error: any) {
+            message.error(error?.message || 'Không thể tải danh sách lớp.');
+        } finally {
+            setClassOptionsLoading(false);
+        }
+    };
+
+    const handleTransfer = async () => {
+        if (!transferring || !toClassId) return;
+        setTransferSubmitting(true);
+        try {
+            const res = await fetch(
+                `${process.env.NEXT_PUBLIC_BACKEND_PORT}/manager/classes/${classId}/students/${transferring.id}/transfer`,
+                {
+                    method: 'POST',
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ toClassId, effectiveDate: transferDate.format('YYYY-MM-DD') })
+                }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message);
+            message.success(data.message || 'Đã chuyển lớp.');
+            setTransferring(null);
+            fetchClassDetail();
+        } catch (error: any) {
+            message.error(error?.message || 'Không thể chuyển lớp.');
+        } finally {
+            setTransferSubmitting(false);
         }
     };
 
@@ -256,10 +324,31 @@ const Class = ({ params }: { params: { id: string } }) => {
             title: 'Thao tác',
             key: 'action',
             fixed: 'right',
-            width: 140,
+            width: 230,
             render: (_: unknown, record) => (
+                <Space size={0}>
+                <Button type="link" onClick={() => openTransferModal(record)}>Chuyển lớp</Button>
                 <Popconfirm
                     title={`Xoá ${record.fullName} khỏi lớp?`}
+                    description={
+                        <div style={{ maxWidth: 300 }}>
+                            <div style={{ marginBottom: 8 }}>
+                                Nghỉ từ ngày:{' '}
+                                <DatePicker
+                                    size="small"
+                                    format="DD/MM/YYYY"
+                                    allowClear={false}
+                                    value={leaveDate}
+                                    onChange={(d) => d && setLeaveDate(d)}
+                                    disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+                                />
+                            </div>
+                            <Text type="secondary">
+                                Các buổi trước ngày này và các buổi đã có kết quả vẫn được giữ.
+                            </Text>
+                        </div>
+                    }
+                    onOpenChange={(open) => { if (open) setLeaveDate(dayjs()); }}
                     okText="Xoá"
                     cancelText="Huỷ"
                     okButtonProps={{ danger: true }}
@@ -273,6 +362,7 @@ const Class = ({ params }: { params: { id: string } }) => {
                         Xoá khỏi lớp
                     </Button>
                 </Popconfirm>
+                </Space>
             )
         }
     ];
@@ -370,6 +460,17 @@ const Class = ({ params }: { params: { id: string } }) => {
                 width={900}
                 destroyOnClose
             >
+                <Space wrap style={{ marginBottom: 16 }}>
+                    <span>Ngày vào lớp:</span>
+                    <DatePicker
+                        format="DD/MM/YYYY"
+                        allowClear={false}
+                        value={joinDate}
+                        onChange={(d) => d && setJoinDate(d)}
+                        disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+                    />
+                    <Text type="secondary">Học sinh được thêm vào các buổi chưa chốt từ ngày này trở đi.</Text>
+                </Space>
                 <Input
                     placeholder="Tìm theo tên, trường, số điện thoại hoặc lớp đang học"
                     prefix={<SearchOutlined />}
@@ -391,6 +492,51 @@ const Class = ({ params }: { params: { id: string } }) => {
                         onChange: setSelectedStudentIds
                     }}
                 />
+            </Modal>
+
+            <Modal
+                title={`Chuyển lớp: ${transferring?.fullName ?? ''}`}
+                open={transferring !== null}
+                onCancel={() => setTransferring(null)}
+                onOk={handleTransfer}
+                okText="Chuyển lớp"
+                cancelText="Huỷ"
+                okButtonProps={{ disabled: !toClassId }}
+                confirmLoading={transferSubmitting}
+                destroyOnClose
+            >
+                <Space direction="vertical" size={16} style={{ width: '100%' }}>
+                    <div>
+                        <div style={{ marginBottom: 4 }}>Từ {classDetail.className} sang lớp:</div>
+                        <Select
+                            style={{ width: '100%' }}
+                            placeholder="Chọn lớp mới"
+                            showSearch
+                            optionFilterProp="label"
+                            loading={classOptionsLoading}
+                            value={toClassId}
+                            onChange={(value) => setToClassId(value)}
+                            options={classOptions.map((cls) => ({
+                                value: cls.id,
+                                label: `${cls.className} (khối ${cls.gradeLevel})`
+                            }))}
+                        />
+                    </div>
+                    <div>
+                        <div style={{ marginBottom: 4 }}>Học lớp mới từ ngày:</div>
+                        <DatePicker
+                            style={{ width: '100%' }}
+                            format="DD/MM/YYYY"
+                            allowClear={false}
+                            value={transferDate}
+                            onChange={(d) => d && setTransferDate(d)}
+                            disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+                        />
+                    </div>
+                    <Text type="secondary">
+                        Các buổi chưa chốt từ ngày này được chuyển sang lớp mới. Buổi đã học và buổi đã có kết quả ở {classDetail.className} vẫn được giữ.
+                    </Text>
+                </Space>
             </Modal>
 
             <StudentHomeworkDrawer studentId={drawerStudent} onClose={() => setDrawerStudent(null)} />

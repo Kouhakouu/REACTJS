@@ -1,6 +1,6 @@
 import { formatDate, formatWeekday, formatTime } from '@/utils/formatDate';
 
-function mapStudyDayToDayjsDay(study_day: string): number | null {
+export function mapStudyDayToDayjsDay(study_day: string): number | null {
     const s = (study_day || '').trim().toLowerCase();
 
     // backend có thể trả Monday/Tuesday... hoặc monday/tuesday...

@@ -1,0 +1,40 @@
+.status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--soft);
+}
+
+.courses {
+  display: grid;
+  gap: 16px;
+}
+
+.courses article {
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: rgba(124, 150, 255, 0.14);
+}
+
+.courses h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.courses p {
+  margin-top: 6px;
+  font-size: 15px;
+}
+
+.courses footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.courses strong {
+  color: #ffd60a;
+}

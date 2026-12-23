@@ -1,0 +1,11 @@
+.form {
+  max-width: 480px;
+}
+
+.form a {
+  color: var(--yellow);
+}
+
+.form a:hover {
+  text-decoration: underline;
+}
