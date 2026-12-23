@@ -12,10 +12,11 @@
 
 /* Trình duyệt tự điền sẽ tô nền sáng lên ô nhập (ô mật khẩu chỉ bị tô phần lõi, trông như mảng trắng lệch).
    Nền đó không ghi đè được bằng background, nên phủ bằng bóng trong cùng màu colorBgContainer ở authPage.tsx */
-.form input:-webkit-autofill,
-.form input:-webkit-autofill:hover,
-.form input:-webkit-autofill:focus {
+.form.form input:-webkit-autofill,
+.form.form input:-webkit-autofill:hover,
+.form.form input:-webkit-autofill:focus {
   -webkit-text-fill-color: #ffffff;
   caret-color: #ffffff;
-  box-shadow: inset 0 0 0 100px #141d52;
+  /* antd tắt box-shadow của ô mật khẩu bằng !important khi focus, nên cần !important và lặp .form để thắng độ ưu tiên */
+  box-shadow: inset 0 0 0 100px #141d52 !important;
 }
